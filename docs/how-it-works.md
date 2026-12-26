@@ -23,7 +23,8 @@ work. v0.3 then stopped at 99 %: it ended with `rmdir`, which units lack.
 v0.4 does without it and installed (`CLUSTERMAP_INSTALL_OK`); everything worked
 after the restart. With v0.6 the card made by the app started by itself, added the
 key (`ADDSSHKEY_OK`) and the app then connected; Status and Get logs work too (a complete zip of 30 files).
-Not confirmed yet: Uninstall. The stand-in
+Install and
+Uninstall also worked in an RS3 (its owner's screenshots). The stand-in
 car now lacks the same commands as a real unit (`testcar/Dockerfile`). Links to
 `/tmp` and moving a folder on `/mnt/app` (qnx6) work in the car.
 
@@ -75,7 +76,7 @@ card nor ClusterMap in the car. The picture is in the unit's `/tmp` until it is 
   screen by itself, and the display service only has a hole there (read from its
   code; other windows below do not help). The app sees that in `gd` and says
   so; Android Auto's notification on the phone has a screenshot link. The car's
-  own screens can be taken.
+  own screens can be taken (works, 0.7).
 - The same goes for the cluster where ClusterMap's window 3 is such a stream, as
   in an RS3's logs (P5089). The app sees that in `gd` and says so. On the
   K3663 it is a `window` and works.

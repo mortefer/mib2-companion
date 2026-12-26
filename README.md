@@ -59,18 +59,18 @@ you have to let the phone in again.
 
 ## Tested in a car
 
-| | A6 C7.5, MHI2_ER_AU57x_K3663 |
-|---|---|
-| Find the car, connect | works |
-| Let the phone in from another device | works |
-| Install (over an earlier version), restart | works, app 0.4 |
-| Status, Get logs | work, app 0.6 |
-| Let the phone in with a card made by the app | works, app 0.6: the update started by itself |
-| Screenshot, cluster map | works, app 0.7 (Android Auto by cable) |
-| Screenshot, centre screen | not yet with the app; the same command by hand works |
-| Uninstall | not yet, only against a stand-in car |
+| | A6 C7.5, MHI2_ER_AU57x_K3663 | Audi RS3 (reported by its owner) |
+|---|---|---|
+| Find the car, connect | works | works |
+| Let the phone in from another device | works | |
+| Let the phone in with a card made by the app | works, app 0.6: the update started by itself | |
+| Install, restart | works, app 0.4 (over an earlier version) | works |
+| Status, Get logs | work, app 0.6 | |
+| Screenshot, cluster map | works, app 0.7 (Android Auto by cable) | |
+| Screenshot, centre screen | works, app 0.7 (the car's own screens) | |
+| Uninstall | not yet, only against a stand-in car | works |
 
-Other cars: not tried yet.
+An empty field: not known or not tried. Other cars: not tried yet.
 
 ## If something goes wrong
 
