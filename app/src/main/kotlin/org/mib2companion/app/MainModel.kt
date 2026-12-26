@@ -1,10 +1,13 @@
 package org.mib2companion.app
 
 import android.app.Application
+import android.content.ContentValues
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
+import android.provider.MediaStore
+import androidx.annotation.RequiresApi
 import androidx.annotation.StringRes
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
@@ -16,6 +19,7 @@ import org.mib2companion.core.KeyRefused
 import org.mib2companion.core.NotTheCar
 import org.mib2companion.core.PhoneKey
 import org.mib2companion.core.Problem
+import org.mib2companion.core.Screens
 import org.mib2companion.core.SdPackage
 import java.io.File
 import java.text.SimpleDateFormat
@@ -23,7 +27,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 
-enum class Screen { SETUP, CARD_GUIDE, DEVICE_GUIDE, SSH_GUIDE, HOME, RUN }
+enum class Screen { SETUP, CARD_GUIDE, DEVICE_GUIDE, SSH_GUIDE, HOME, SHOT, RUN }
 
 /** Why there is no car. */
 enum class Trouble(@StringRes val title: Int, @StringRes val text: Int) {
@@ -37,6 +41,10 @@ enum class Task(@StringRes val first: Int, @StringRes val done: Int, @StringRes 
     UNINSTALL(R.string.step_start, R.string.done_uninstall, R.string.done_restart),
     LOGS(R.string.step_start, R.string.done_logs, R.string.done_logs_text),
     STATUS(R.string.step_status, R.string.done_status, 0),
+    CENTRE(R.string.step_shot, R.string.shot_centre, R.string.done_shot_text),
+    CLUSTER(R.string.step_shot, R.string.shot_cluster, R.string.done_shot_text);
+
+    val picture get() = this == CENTRE || this == CLUSTER
 }
 
 data class State(
@@ -57,7 +65,10 @@ data class State(
     val failed: Boolean = false,
     val output: String = "",
     val details: Boolean = false,
-    val logs: File? = null,
+    /** What the task brought from the car, until it is saved. */
+    val file: File? = null,
+    /** Where [file] was saved, in words. */
+    val saved: String? = null,
 )
 
 /** Does the work on one thread, and keeps it going when the screen turns. */
@@ -169,7 +180,7 @@ class MainModel(app: Application) : AndroidViewModel(app) {
 
     /** A task in the car, on the progress screen; finds the car first when that was not done yet. */
     private fun run(task: Task, job: (ClusterMap) -> Unit) =
-        work({ copy(screen = Screen.RUN, task = task, step = null, progress = null, failed = false, output = "", details = false, logs = null) }, { copy(failed = true) }) {
+        work({ copy(screen = Screen.RUN, task = task, step = null, progress = null, failed = false, output = "", details = false, file = null, saved = null) }, { copy(failed = true) }) {
             if (place == null) find()
             job(map())
         }
@@ -186,14 +197,54 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     fun status() = run(Task.STATUS) { say(it.status(kept())); set { copy(details = true) } }
 
     fun logs() = run(Task.LOGS) { m ->
-        val dir = File(getApplication<Application>().cacheDir, "logs").apply { deleteRecursively(); mkdirs() }
-        val f = File(dir, "clustermap-logs-${SimpleDateFormat("yyyyMMdd-HHmm", Locale.ROOT).format(Date())}.zip")
+        val f = fresh("clustermap-logs", "yyyyMMdd-HHmm", "zip")
         val n = f.outputStream().use { m.logs(kept(), it) }
         say("$n files from the car.")
-        set { copy(logs = f) }
+        set { copy(file = f) }
     }
 
-    fun again() = when (now.task) { Task.INSTALL -> install(); Task.UNINSTALL -> uninstall(); Task.LOGS -> logs(); Task.STATUS -> status() }
+    fun shot(task: Task) = run(task) {
+        val s = Screens(::connect, ::say)
+        val cluster = task == Task.CLUSTER
+        val p = if (cluster) s.cluster() else s.centre()
+        val f = fresh(if (cluster) "cluster" else "centre", "yyyyMMdd-HHmmss", "png").apply { writeBytes(if (cluster) cut(p.png) else p.png) }
+        set { copy(file = f, note = if (p.ownMap) str(R.string.shot_own_map) else null) }
+    }
+
+    /** The only file the app keeps for saving. */
+    private fun fresh(name: String, time: String, type: String): File {
+        val dir = File(getApplication<Application>().cacheDir, "files").apply { deleteRecursively(); mkdirs() }
+        return File(dir, "$name-${SimpleDateFormat(time, Locale.ROOT).format(Date())}.$type")
+    }
+
+    /** Puts [f] in the gallery or in Downloads; [to] is a place the owner chose, for Android 9 and older. */
+    fun save(f: File, picture: Boolean, to: Uri? = null) = worker.execute {
+        val said = try {
+            val app = getApplication<Application>()
+            if (to != null) write(f, to) else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) store(f, picture)
+            app.getString(if (to != null) R.string.saved else if (picture) R.string.saved_picture else R.string.saved_download, f.name)
+        } catch (e: Exception) {
+            null
+        }
+        set { if (said != null) copy(saved = said) else copy(note = str(R.string.not_saved)) }
+    }
+
+    private fun write(f: File, to: Uri) =
+        (getApplication<Application>().contentResolver.openOutputStream(to) ?: throw java.io.IOException()).use { o -> f.inputStream().use { it.copyTo(o) } }
+
+    @RequiresApi(android.os.Build.VERSION_CODES.Q)
+    private fun store(f: File, picture: Boolean) {
+        val r = getApplication<Application>().contentResolver
+        val v = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, f.name)
+            put(MediaStore.MediaColumns.MIME_TYPE, if (picture) "image/png" else "application/zip")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, if (picture) "Pictures/MIB2 Companion" else "Download")
+        }
+        val uri = r.insert(if (picture) MediaStore.Images.Media.EXTERNAL_CONTENT_URI else MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: throw java.io.IOException()
+        try { write(f, uri) } catch (e: Exception) { r.delete(uri, null, null); throw e }
+    }
+
+    fun again() = when (now.task) { Task.INSTALL -> install(); Task.UNINSTALL -> uninstall(); Task.LOGS -> logs(); Task.STATUS -> status(); Task.CENTRE, Task.CLUSTER -> shot(now.task) }
 
     /** The task itself worked: losing the Wi-Fi right after it must not call it failed. */
     private fun refreshQuietly() = try { refresh() } catch (_: Exception) { set { copy(car = null) } }

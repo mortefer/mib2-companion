@@ -61,6 +61,23 @@
     <string name="logs">Get logs</string>
     <string name="status">Status</string>
 
+    <string name="shot">Screenshot</string>
+    <string name="shot_text">Which screen of the car?</string>
+    <string name="shot_centre">Centre screen</string>
+    <string name="shot_centre_text">The car\'s own screens. This app cannot take a picture of Android Auto there. The phone can: while Android Auto is connected, its notification on the phone has a screenshot link.</string>
+    <string name="shot_cluster">Cluster map</string>
+    <string name="shot_cable">Connect the phone with a cable</string>
+    <string name="shot_warning">Wireless Android Auto needs this phone\'s Wi-Fi, and the app is using it for the car.\n\nThen show the map on the cluster. The centre screen shows it for a few seconds while the picture is taken: do this parked.</string>
+    <string name="shot_picture">The screenshot</string>
+    <string name="shot_own_map">The cluster showed the car\'s own map, not the phone\'s. For the phone\'s map, connect the phone with a cable first.</string>
+    <string name="step_shot">Taking the picture</string>
+    <string name="done_shot_text">Save it to this phone\'s gallery.</string>
+    <string name="save_file">Save to this phone</string>
+    <string name="saved">Saved: %1$s</string>
+    <string name="saved_picture">Saved in the gallery, album MIB2 Companion: %1$s</string>
+    <string name="saved_download">Saved in Downloads: %1$s</string>
+    <string name="not_saved">Could not save it. Is the phone full?</string>
+
     <string name="menu_build">Choose another build</string>
     <string name="menu_address">Car\'s address</string>
     <string name="menu_setup">Let this phone in</string>
@@ -89,14 +106,13 @@
     <string name="done_install">Installed</string>
     <string name="done_uninstall">Removed</string>
     <string name="done_restart">Now hold the power button in the car for 10 seconds to restart it.</string>
-    <string name="done_logs">The logs are on this phone</string>
-    <string name="done_logs_text">Share them where you need them.</string>
+    <string name="done_logs">The logs are here</string>
+    <string name="done_logs_text">Save them to this phone\'s Downloads.</string>
     <string name="done_status">Status</string>
     <string name="failed">That did not work</string>
     <string name="run_failed">The car did not report success. Details show what it said.</string>
     <string name="done">Done</string>
     <string name="try_again">Try again</string>
-    <string name="share_logs">Share the logs</string>
     <string name="details">Details</string>
     <string name="hide_details">Hide details</string>
     <string name="back">Back</string>

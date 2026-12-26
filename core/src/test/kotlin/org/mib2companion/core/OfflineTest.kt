@@ -47,5 +47,20 @@ class OfflineTest {
         refused(zip(*good).copyOf(200))
     }
 
+    /** As three cars said it: K3663 without a phone, an RS3 with the phone's map, and one display only. */
+    @Test fun displaysAreRead() {
+        val k3663 = "displaymanager reports the following system information:\r\n\tnumber of displayables: 6\r\n\tnumber of displays: 2\r\ndisplay 0:\r\n\tname: display0\r\n\tterminal: main\r\n\tsize: 800 x 480\r\n\tcontext id: 24\r\n\t\t16 (DISPLAYABLE_HMI)\r\n\t\t41 (DISPLAYABLE_3D)\r\ndisplay 1:\r\n\tname: <error>\r\n\tterminal: <error>\r\n\tsize: 0 x 0\r\n\tcontext id: 73\r\n\t\t33 (DISPLAYABLE_KOMBI_MAP_VIEW)\r\n"
+        Screens.parse(k3663).let { assertEquals(listOf(24, 73), it.map { d -> d.context }); assertEquals(listOf(listOf(16, 41), listOf(33)), it.map { d -> d.windows }) }
+        val rs3 = "display 0:\n\tname: display0\n\tsize: 800 x 480\n\tcontext id: 0\n\t\t16 (DISPLAYABLE_HMI)\ndisplay 1:\n\tname: display1\n\tterminal: 2nd_lvds\n\tsize: 1440 x 542\n\tcontext id: 70\n\t\t3 (--)\n"
+        assertEquals(listOf(listOf(16), listOf(3)), Screens.parse(rs3).map { it.windows })
+        assertEquals(1, Screens.parse(rs3.substringBefore("display 1:")).size)
+        assertEquals(0, Screens.parse("ldd:FATAL: Could not load library").size)
+    }
+
+    /** Lines of a K3663 with Android Auto: only 59 is video from the decoder. */
+    @Test fun videoIsToldFromWindows() = assertEquals(listOf(59), Screens.streams(
+        "displaymanager knows 8 displayables:\r\n\tID:\ttype:\t\tsize:\t\t#buffer:\tdsi-name:\r\n\t41  \trightware \t1200 x 720 \t0   \t\tDISPLAYABLE_3D\r\n" +
+            "\t16  \twindow    \t800  x 480 \t2   \t\tDISPLAYABLE_HMI\r\n\t59  \tstream    \t0    x 0   \t0   \t\tDISPLAYABLE_EXTERNAL_SMARTPHONE\r\n\t3   \twindow    \t800  x 298 \t2   \t\t--\r\n"))
+
     @Test fun quoting() = assertEquals("'it'\\''s'", quoted("it's"))
 }

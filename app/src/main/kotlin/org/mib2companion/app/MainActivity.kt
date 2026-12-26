@@ -4,8 +4,10 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
@@ -21,7 +23,6 @@ import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -37,6 +38,11 @@ class MainActivity : ComponentActivity() {
     private val pickBuild = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(model::openBuild) }
     private val pickCard = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let(model::writeCard) }
     private val pickZip = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { it?.let(model::saveZip) }
+    private val pickPlace = registerForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { to ->
+        val s = model.state.value!!
+        ui.runMain.isEnabled = true
+        if (to != null && s.file != null) model.save(s.file, s.task.picture, to)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -67,16 +73,20 @@ class MainActivity : ComponentActivity() {
         ui.factPhoneRow.setOnClickListener { chooseBuild() }
         ui.logs.setOnClickListener { model.logs() }
         ui.status.setOnClickListener { model.status() }
+        ui.shot.setOnClickListener { model.show(Screen.SHOT) }
+        ui.shotCentre.setOnClickListener { model.shot(Task.CENTRE) }
+        ui.shotCluster.setOnClickListener { model.shot(Task.CLUSTER) }
         ui.more.setOnClickListener { menu() }
         ui.runDetails.setOnClickListener { model.toggleDetails() }
-        ui.runBack.setOnClickListener { model.show(Screen.HOME) }
+        ui.runBack.setOnClickListener { leaveRun() }
 
         onBackPressedDispatcher.addCallback(this) {
             val s = model.state.value!!
             when {
                 // Work goes on in the background; leaving it half done is not offered.
                 s.busy || s.screen == Screen.HOME || s.screen == Screen.SETUP -> moveTaskToBack(true)
-                s.screen == Screen.RUN || s.screen == Screen.SSH_GUIDE && s.from == Screen.HOME -> model.show(Screen.HOME)
+                s.screen == Screen.RUN -> leaveRun()
+                s.screen == Screen.SHOT || s.screen == Screen.SSH_GUIDE && s.from == Screen.HOME -> model.show(Screen.HOME)
                 else -> model.show(Screen.SETUP)
             }
         }
@@ -88,6 +98,9 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         if (model.lookOnReturn) { model.lookOnReturn = false; model.findCar(waitMs = 10_000) }
     }
+
+    /** From a screenshot back to the choice: the other screen is often next. */
+    private fun leaveRun() = model.show(if (model.state.value!!.task.picture) Screen.SHOT else Screen.HOME)
 
     private fun wifiSettings() {
         model.lookOnReturn = true
@@ -155,7 +168,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun render(s: State) {
-        val screens = mapOf(Screen.HOME to ui.home, Screen.SETUP to ui.setup, Screen.CARD_GUIDE to ui.cardGuide, Screen.DEVICE_GUIDE to ui.deviceGuide, Screen.SSH_GUIDE to ui.sshGuide, Screen.RUN to ui.run)
+        val screens = mapOf(Screen.HOME to ui.home, Screen.SETUP to ui.setup, Screen.CARD_GUIDE to ui.cardGuide, Screen.DEVICE_GUIDE to ui.deviceGuide, Screen.SSH_GUIDE to ui.sshGuide, Screen.SHOT to ui.shotPage, Screen.RUN to ui.run)
         screens.forEach { (k, v) ->
             if (k == s.screen && !v.isVisible) v.scrollTo(0, 0)
             v.isVisible = k == s.screen
@@ -207,9 +220,10 @@ class MainActivity : ComponentActivity() {
         for (b in listOf(ui.main, ui.more, ui.factPhoneRow)) b.isEnabled = !s.busy
         val lost = !s.busy && (s.trouble == Trouble.NO_WIFI || s.trouble == Trouble.OTHER_WIFI)
         ui.carRow.isVisible = !lost
+        ui.shot.isVisible = !lost
         ui.lostRow.isVisible = lost
         ui.homeSsh.isVisible = s.trouble == Trouble.OTHER_WIFI
-        for (b in listOf(ui.logs, ui.status)) b.isEnabled = !s.busy && car != null
+        for (b in listOf(ui.logs, ui.status, ui.shot)) b.isEnabled = !s.busy && car != null
     }
 
     private fun run(s: State) {
@@ -231,7 +245,7 @@ class MainActivity : ComponentActivity() {
         )
         val text = when {
             s.failed -> s.note
-            done -> s.task.doneText.takeIf { it != 0 }?.let(::getString)
+            done -> s.saved ?: s.note ?: s.task.doneText.takeIf { it != 0 }?.let(::getString)
             p != null -> getString(R.string.file_of, p.first + 1, p.second)
             else -> getString(R.string.keep_on)
         }
@@ -239,7 +253,10 @@ class MainActivity : ComponentActivity() {
         ui.runText.isVisible = text != null
 
         // Details take the ring's place: on a phone there is no room for both.
-        ui.ringBox.isVisible = !s.details
+        val picture = s.file?.path?.takeIf { done && s.task.picture }
+        if (ui.picture.tag != picture) { ui.picture.tag = picture; ui.picture.setImageBitmap(picture?.let(BitmapFactory::decodeFile)) }
+        ui.picture.isVisible = picture != null && !s.details
+        ui.ringBox.isVisible = picture == null && !s.details
         val percent = when { p != null -> p.first * 100 / p.second; s.busy -> null; s.failed -> 0; else -> 100 }
         if (ui.ring.isIndeterminate != (percent == null)) {
             ui.ring.visibility = View.INVISIBLE // it cannot change kind while it shows
@@ -254,17 +271,18 @@ class MainActivity : ComponentActivity() {
         ui.runDetails.isVisible = s.output.isNotEmpty() && !(done && s.task == Task.STATUS)
         ui.runDetails.setText(if (s.details) R.string.hide_details else R.string.details)
         ui.runMain.isVisible = !s.busy
-        ui.runMain.setText(if (s.failed) R.string.try_again else if (s.logs != null) R.string.share_logs else R.string.done)
-        ui.runMain.setOnClickListener { if (s.failed) model.again() else if (s.logs != null) shareLogs(s) else model.show(Screen.HOME) }
-        ui.runBack.isVisible = !s.busy && (s.failed || s.logs != null)
+        val unsaved = s.file != null && s.saved == null
+        ui.runMain.isEnabled = true
+        ui.runMain.setText(if (s.failed) R.string.try_again else if (unsaved) R.string.save_file else R.string.done)
+        ui.runMain.setOnClickListener { if (s.failed) model.again() else if (unsaved) save(s) else leaveRun() }
+        ui.runBack.isVisible = !s.busy && (s.failed || unsaved)
         if (s.busy && s.details) ui.run.post { ui.run.fullScroll(View.FOCUS_DOWN) }
     }
 
-    private fun shareLogs(s: State) {
-        val f = s.logs ?: return
-        val uri = FileProvider.getUriForFile(this, "org.mib2companion.app.files", f)
-        val send = Intent(Intent.ACTION_SEND).setType("application/zip").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        send.clipData = ClipData.newRawUri(f.name, uri)
-        startActivity(Intent.createChooser(send, getString(R.string.share_logs)))
+    /** Without asking where; Android 9 and older would need a permission for that, so there the owner picks the place. */
+    private fun save(s: State) {
+        val f = s.file ?: return
+        ui.runMain.isEnabled = false // until the state says how it went
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) model.save(f, s.task.picture) else pickPlace.launch(f.name)
     }
 }

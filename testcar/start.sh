@@ -7,6 +7,39 @@ mkdir -p /mnt/app /mnt/system
 /simtools/mount.real -t tmpfs tmpfs /mnt/app
 /simtools/mount.real -t tmpfs tmpfs /mnt/system
 sh /unitsim/make_unit.sh "$TRAIN" 800x298
+# The display tool as a K3663 behaved on 2026-12-26: "gs" says something only
+# on a terminal, "ts" takes the centre screen (0) and silently ignores every
+# other number, and writes its file a moment after it returned. The windows
+# the two screens show are in /tmp/dm_front and /tmp/dm_cluster, and those that
+# are video straight from the decoder in /tmp/dm_video, for the tests to change.
+mv /mnt/app/eso/bin/apps/dmdt /mnt/app/eso/bin/apps/dmdt.stub
+cat > /mnt/app/eso/bin/apps/dmdt <<'M'
+#!/bin/sh
+[ "$LD_LIBRARY_PATH" = /eso/lib:/lib:/usr/lib ] || { echo "ldd:FATAL: Could not load library libdmdt_core.so" >&2; exit 1; }
+now=`cat /tmp/dm_centre 2>/dev/null || echo 24`; win=`cat /tmp/dm_cluster 2>/dev/null || echo 33`; front=`cat /tmp/dm_front 2>/dev/null || echo 16 41`
+echo "$*" >> /tmp/dm_calls
+case "$1" in
+gs) [ -t 1 ] || exit 0
+    echo "displaymanager reports the following system information:"
+    echo "	number of displayables: 6"; echo "	number of displays: 2"
+    echo "display 0:"; echo "	name: display0"; echo "	size: 800 x 480"; echo "	context id: $now"
+    for w in $front; do echo "		$w (--)"; done
+    echo "display 1:"; echo "	name: <error>"; echo "	size: 0 x 0"; echo "	context id: 73"
+    for w in $win; do echo "		$w (--)"; done ;;
+gd) /mnt/app/eso/bin/apps/dmdt.stub gd
+    for w in `cat /tmp/dm_video 2>/dev/null`; do echo "	$w  	stream    	0    x 0   	0   		--"; done ;;
+dc) shift; c=$1; shift; echo "$*" > /tmp/dm_ctx$c ;;
+sc) [ "$2" = 0 ] || exit 0; echo $now > /tmp/dm_before; echo $3 > /tmp/dm_centre ;;
+sb) [ -f /tmp/dm_stuck ] || cat /tmp/dm_before > /tmp/dm_centre ;;
+ts) [ "$2" = 0 ] || exit 0
+    if [ $now = 24 ]; then set -- $1 $2 $3 $front; else set -- $1 $2 $3 `cat /tmp/dm_ctx$now`; fi
+    p=/t/window$4.png
+    (sleep 0.7; head -c 3000 $p > $3; sleep 0.2; cat $p > $3) > /dev/null 2>&1 < /dev/null & ;;
+*) exec /mnt/app/eso/bin/apps/dmdt.stub "$@" ;;
+esac
+exit 0
+M
+chmod 755 /mnt/app/eso/bin/apps/dmdt
 # mount -uw / -ur as on the unit. Slower than the simulator's, so that the
 # test can cut the connection mid-install. Only the two partitions exist.
 cat > /bin/mount <<'M'

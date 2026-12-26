@@ -127,6 +127,45 @@ class ScreensTest {
         assertEquals("Installed", draw("c-done", s.copy(busy = false, output = "x")).text(R.id.runTitle))
         assertEquals("Try again", draw("d-failed", s.copy(busy = false, failed = true, note = "The connection to the car was lost.", output = "x")).text(R.id.runMain))
         assertTrue(draw("e-details", s.copy(busy = false, output = long, details = true)).shown(R.id.output))
-        assertEquals("Share the logs", draw("f-logs", s.copy(busy = false, task = Task.LOGS, logs = File("x"), output = "x")).text(R.id.runMain))
+        assertEquals("Save to this phone", draw("f-logs", s.copy(busy = false, task = Task.LOGS, file = File("x"), output = "x")).text(R.id.runMain))
+    }
+
+    @Test fun screenshots() {
+        val a = draw("6-home", State(car = old, build = new))
+        a.findViewById<View>(R.id.shot).performClick()
+        assertTrue(a.shown(R.id.shotCentre) && a.shown(R.id.shotCluster))
+        draw("9-shot", State(Screen.SHOT))
+        val png = File.createTempFile("shot", ".png")
+        Bitmap.createBitmap(800, 480, Bitmap.Config.ARGB_8888).also { it.eraseColor(0xff336699.toInt()) }.let { b -> png.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        val s = State(Screen.RUN, task = Task.CLUSTER, file = png, output = "x")
+        draw("g-shot", s).let { assertTrue(it.shown(R.id.picture) && it.shown(R.id.runBack) && !it.shown(R.id.ringBox)); assertEquals("Save to this phone", it.text(R.id.runMain)) }
+        draw("g2-own", s.copy(note = a.getString(R.string.shot_own_map)))
+        draw("h-saved", s.copy(saved = "Saved: x")).let { assertEquals("Done", it.text(R.id.runMain)); assertEquals("Saved: x", it.text(R.id.runText)) }
+        assertTrue(!draw("g3-failed", s.copy(file = null, failed = true, note = "The centre screen shows a video, such as Android Auto. This app can only take pictures of the car's own screens.\n\n" +
+"The phone can take one of Android Auto: while it is connected, its notification on the phone has a screenshot link.")).shown(R.id.picture))
+    }
+
+    /** The map of a C7.5 is 298 high, in a picture of 480. */
+    @Test fun blackBelowTheMapIsCut() {
+        fun map(height: Float) = Bitmap.createBitmap(800, 480, Bitmap.Config.ARGB_8888).let { b ->
+            b.eraseColor(0xff000000.toInt())
+            Canvas(b).drawRect(4f, 0f, 800f, height, android.graphics.Paint().apply { color = 0xff004a67.toInt() })
+            java.io.ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        }
+        fun height(b: ByteArray) = android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size).height
+        assertEquals(listOf(298, 480, 480), listOf(298f, 480f, 0f).map { height(cut(map(it))) })
+    }
+
+    @Test fun savedToGalleryAndDownloads() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val m = androidx.lifecycle.ViewModelProvider(a)[MainModel::class.java]
+        val f = File.createTempFile("shot", ".png").apply { writeText("abc") }
+        for ((picture, where) in listOf(true to "Pictures/MIB2 Companion", false to "Download")) {
+            m.save(f, picture)
+            for (i in 1..500) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); if (m.state.value!!.saved?.contains(if (picture) "gallery" else "Downloads") == true) break; Thread.sleep(10) }
+            assertTrue("${m.state.value}", f.name in m.state.value!!.saved.orEmpty())
+            val v = org.robolectric.Shadows.shadowOf(m.getApplication<android.app.Application>().contentResolver).insertStatements.last().contentValues
+            assertEquals(where, v.getAsString("relative_path"))
+        }
     }
 }

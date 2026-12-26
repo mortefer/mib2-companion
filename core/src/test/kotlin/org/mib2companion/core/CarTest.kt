@@ -121,6 +121,61 @@ class CarTest {
         assertEquals("same", sh("cmp_=same; [ \"`cat /unit/smartphone_integrator.json`\" = \"`cat /mnt/system/etc/eso/production/smartphone_integrator.json`\" ] || cmp_=differs; echo \$cmp_"))
     }
 
+    private val screens = Screens(::connect) { println(it); said += it }
+    private fun Screens.Picture.shows(window: Int) = png.contentEquals(drawn("window$window"))
+    private fun drawn(name: String) = File(System.getenv("CAR_DIR"), "$name.png").readBytes()
+    private fun fresh(cluster: String) = sh("rm -f /tmp/dm_*; echo $cluster > /tmp/dm_cluster")
+    private fun centreShows() = sh("cat /tmp/dm_centre 2>/dev/null || echo 24")
+
+    @Test fun screenshots() {
+        fresh("33")
+        assertTrue(screens.centre().shows(16))
+        assertEquals("ts 0 /tmp/mib2companion.png", sh("grep -v '^g' /tmp/dm_calls")) // nothing on the screen was touched
+        screens.cluster().let { assertTrue(it.ownMap && it.shows(33)) }
+        assertEquals("24", centreShows())
+        fresh("3")
+        screens.cluster().let { assertTrue(!it.ownMap && it.shows(3)) }
+        assertEquals("24", centreShows())
+        assertEquals("", sh("ls /tmp/mib2companion.png 2>/dev/null; ls /fs"), "left something behind, or there is a card")
+    }
+
+    /** Android Auto on the centre screen (K3663), and the cluster of an RS3: said, and nothing on the screens is touched. */
+    @Test fun videoFromTheDecoderIsSaid() {
+        fresh("3"); sh("echo 16 59 > /tmp/dm_front; echo 59 > /tmp/dm_video")
+        assertTrue("on the phone" in assertFailsWith<Problem> { screens.centre() }.message!!)
+        assertTrue(screens.cluster().shows(3))
+        fresh("3"); sh("echo 3 > /tmp/dm_video")
+        assertTrue("decoder" in assertFailsWith<Problem> { screens.cluster() }.message!!)
+        assertEquals("", sh("grep -v '^g' /tmp/dm_calls"))
+    }
+
+    @Test fun centreScreenComesBackWhenSwitchingBackDoesNothing() {
+        fresh("3"); sh(": > /tmp/dm_stuck")
+        screens.cluster()
+        assertEquals("24", centreShows())
+    }
+
+    @Test fun centreScreenComesBackWhenTheConnectionIsLost() {
+        fresh("3")
+        val before = sockets.size
+        val cut = java.util.concurrent.atomic.AtomicBoolean()
+        Thread {
+            for (i in 1..400) {
+                if (sockets.size > before && sh("cat /tmp/dm_centre 2>/dev/null") == "99") { cut.set(true); sockets.toList().forEach { it.close() }; break }
+                Thread.sleep(20)
+            }
+        }.start()
+        assertEquals(Car.LOST, assertFailsWith<Problem> { screens.cluster() }.message)
+        assertTrue(cut.get(), "not cut while the centre screen was switched")
+        for (i in 1..40) if (centreShows() != "24") Thread.sleep(500)
+        assertEquals("24", centreShows())
+    }
+
+    @Test fun clusterWithoutAMapIsSaid() {
+        fresh("''")
+        assertTrue("shows no map" in assertFailsWith<Problem> { screens.cluster() }.message!!)
+    }
+
     /** Whether the car's storage takes a write. */
     private fun state() = sh("if ( : > /mnt/app/.probe ) 2>/dev/null; then rm -f /mnt/app/.probe; echo rw; else echo ro; fi")
 }

@@ -55,6 +55,33 @@ To look by hand over SSH: `/mnt/app/mib2companion/ClusterMap` (the build),
 `APP_RUN_DONE <code>`, gone after a restart),
 `/mnt/app/eso/lib/gal_dualscreen/package_version.txt` (what is installed).
 
+## Screenshots
+
+`Screens.kt`, with the factory's `/eso/bin/apps/dmdt`; it needs neither an SD
+card nor ClusterMap in the car. The picture is in the unit's `/tmp` until it is fetched.
+
+- `dmdt ts 0 file.png` takes the centre screen. For the cluster it does nothing
+  (K3663, 2026-12-26). So the app reads which window the cluster shows (`gs`),
+  puts that one on the centre screen (`dc 99 <window>`, `sc 0 99`), takes the
+  picture and goes back (`sb 0`; if that did nothing, `sc 0 <context before>`).
+- Window 33 is the car's own map, 3 the phone's. 3 exists only while Android
+  Auto or CarPlay runs; wireless Android Auto cannot run while the phone is on
+  the car's Wi-Fi, hence the cable.
+- The switch, the picture and the way back are one command that a lost
+  connection does not stop. Each dmdt call has a time limit.
+- **Android Auto on the centre screen cannot be taken** (K3663, two tries,
+  2026-12-26: only the cursor). It is two windows, 16 (the car's menus) over 59,
+  and `gd` lists 59 as a `stream` with 0 buffers: the decoder puts it on the
+  screen by itself, and the display service only has a hole there (read from its
+  code; other windows below do not help). The app sees that in `gd` and says
+  so; Android Auto's notification on the phone has a screenshot link. The car's
+  own screens can be taken.
+- The same goes for the cluster where ClusterMap's window 3 is such a stream, as
+  in an RS3's logs (P5089). The app sees that in `gd` and says so. On the
+  K3663 it is a `window` and works.
+- Tried in the car (K3663, 2026-12-26, 0.7): the cluster map comes out right,
+  800x298 at the top of an 800x480 picture; the app cuts the rest off.
+
 ## Why it works the way it does
 
 - The build is kept in the car, in `/mnt/app/mib2companion/ClusterMap` (about

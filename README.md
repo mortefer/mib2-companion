@@ -7,7 +7,8 @@ buy support or a guarantee.
 
 An Android app that installs [MIB Cluster Map](https://github.com/MacsInSpace/mib-cluster-map)
 on an Audi/VW MIB2 High unit over the car's own Wi-Fi. No SD card, no laptop.
-It also shows the status, fetches the logs and uninstalls.
+It also shows the status, fetches the logs, takes screenshots of the
+car's screens and uninstalls.
 
 **Early version, at your own risk.** It changes files on your car's unit. Use
 it on your own car only.
@@ -44,6 +45,15 @@ it on your own car only.
    **Install** or **Update**.
 5. When it says **Installed**, hold the car's power button for 10 seconds.
 
+**Screenshot** (from app 0.7) saves a picture in the phone's gallery. It needs no SD card.
+
+- **Centre screen:** the car's own screens. **Android Auto there cannot be taken
+  with this app.** The phone can do it: while Android Auto is connected, its
+  notification on the phone has a screenshot link.
+- **Cluster map:** the map in the cluster, without the dials. Connect the phone
+  with a cable for it: wireless Android Auto needs the Wi-Fi that the app uses
+  for the car. In some cars it cannot work; the app says so then.
+
 Update the app over the old one. If you remove it first, its key is gone and
 you have to let the phone in again.
 
@@ -56,6 +66,8 @@ you have to let the phone in again.
 | Install (over an earlier version), restart | works, app 0.4 |
 | Status, Get logs | work, app 0.6 |
 | Let the phone in with a card made by the app | works, app 0.6: the update started by itself |
+| Screenshot, cluster map | works, app 0.7 (Android Auto by cable) |
+| Screenshot, centre screen | not yet with the app; the same command by hand works |
 | Uninstall | not yet, only against a stand-in car |
 
 Other cars: not tried yet.

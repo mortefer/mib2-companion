@@ -16,8 +16,8 @@ class Car private constructor(private val session: Session) : Closeable {
         val text get() = bytes.decodeToString()
     }
 
-    /** Runs [command] in the unit's shell, with [input] as its standard input. */
-    fun run(command: String, input: ByteArray = ByteArray(0), timeoutMs: Int = 60_000): Result {
+    /** Runs [command] in the unit's shell, with [input] as its standard input; on a [terminal] for tools that say nothing otherwise. */
+    fun run(command: String, input: ByteArray = ByteArray(0), timeoutMs: Int = 60_000, terminal: Boolean = false): Result {
         val ch = try {
             session.openChannel("exec") as ChannelExec
         } catch (e: JSchException) {
@@ -25,6 +25,7 @@ class Car private constructor(private val session: Session) : Closeable {
         }
         try {
             ch.setCommand("$PATH; $command")
+            ch.setPty(terminal)
             ch.setInputStream(input.inputStream())
             ch.setErrStream(null)
             // Not ch.inputStream: its pipe stalls for a second each time it is full.
