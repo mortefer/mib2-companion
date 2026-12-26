@@ -23,7 +23,7 @@ class Screens(private val connect: () -> Car, private val say: (String) -> Unit)
         say("The centre screen shows windows ${windows.joinToString(" ")}.")
         if (video(car, windows)) throw Problem(
             "The centre screen shows a video, such as Android Auto. This app can only take pictures of the car's own screens.\n\n" +
-                "The phone can take one of Android Auto: while it is connected, its notification on the phone has a screenshot link."
+                "The phone can take one of Android Auto: turn on Android Auto's developer settings, and its notification on the phone has a screenshot link while it is connected."
         )
         shoot(car, emptyList())
         Picture(fetch(car))

@@ -75,7 +75,8 @@ card nor ClusterMap in the car. The picture is in the unit's `/tmp` until it is 
   and `gd` lists 59 as a `stream` with 0 buffers: the decoder puts it on the
   screen by itself, and the display service only has a hole there (read from its
   code; other windows below do not help). The app sees that in `gd` and says
-  so; Android Auto's notification on the phone has a screenshot link. The car's
+  so; Android Auto's notification on the phone has a screenshot link, with its
+  developer settings on. The car's
   own screens can be taken (works, 0.7).
 - The same goes for the cluster where ClusterMap's window 3 is such a stream, as
   in an RS3's logs (P5089). The app sees that in `gd` and says so. On the
@@ -97,6 +98,10 @@ card nor ClusterMap in the car. The picture is in the unit's `/tmp` until it is 
   the slot to use them.
 - The car is known by its SSH greeting (`OpenSSH_5.2 QNX_Secure_Shell`), read
   before anything is sent. Home routers have SSH too: one was taken for the car.
+- The app ties its connection to the Wi-Fi itself (`Finder.kt`), so the Wi-Fi need
+  not be Android's main network. With Android's "stay connected without
+  internet?" left unanswered, mobile data stays the main one and the app still
+  reaches the car (Pixel, 2026-12-26); after "Yes" the phone has no internet.
 - `SSH in the car` in the app links to the MIB2 Toolbox and its SSH-Login page.
 - The installer runs on its own in the car, as `sh -c '...' &`. With
   `( ... ) &` the unit's shell keeps the connection open until the end.

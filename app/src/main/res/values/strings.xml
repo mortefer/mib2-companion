@@ -31,7 +31,7 @@
     <string name="zip_saved">Saved.</string>
 
     <string name="home_away">Not connected</string>
-    <string name="home_away_text">Join the car\'s Wi-Fi, then find the car. If Android asks, stay connected without internet.</string>
+    <string name="home_away_text">Join the car\'s Wi-Fi, then find the car.\n\nIf Android asks whether to stay connected without internet, leave the question unanswered: your mobile data then keeps working.</string>
     <string name="home_looking">Looking for the car</string>
     <string name="home_looking_text">This can take a few seconds.</string>
     <string name="home_no_wifi">You are not on Wi-Fi</string>
@@ -64,7 +64,7 @@
     <string name="shot">Screenshot</string>
     <string name="shot_text">Which screen of the car?</string>
     <string name="shot_centre">Centre screen</string>
-    <string name="shot_centre_text">The car\'s own screens. This app cannot take a picture of Android Auto there. The phone can: while Android Auto is connected, its notification on the phone has a screenshot link.</string>
+    <string name="shot_centre_text">The car\'s own screens. This app cannot take a picture of Android Auto there. The phone can: turn on Android Auto\'s developer settings, and its notification on the phone has a screenshot link while it is connected.</string>
     <string name="shot_cluster">Cluster map</string>
     <string name="shot_cable">Connect the phone with a cable</string>
     <string name="shot_warning">Wireless Android Auto needs this phone\'s Wi-Fi, and the app is using it for the car.\n\nThen show the map on the cluster. The centre screen shows it for a few seconds while the picture is taken: do this parked.</string>

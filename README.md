@@ -45,11 +45,19 @@ it on your own car only.
    **Install** or **Update**.
 5. When it says **Installed**, hold the car's power button for 10 seconds.
 
+**Keep your mobile data:** the car's Wi-Fi has no internet, so Android may ask
+whether to stay connected. Leave that question unanswered. The app then talks to
+the car over Wi-Fi, and everything else on the phone keeps using mobile data. If
+you answer **Yes**, the phone uses the car's Wi-Fi for everything and is without
+internet until you leave it. Tried on a Pixel; other phones may differ.
+
 **Screenshot** (from app 0.7) saves a picture in the phone's gallery. It needs no SD card.
 
 - **Centre screen:** the car's own screens. **Android Auto there cannot be taken
-  with this app.** The phone can do it: while Android Auto is connected, its
-  notification on the phone has a screenshot link.
+  with this app.** The phone can do it, with Android Auto's developer settings
+  on: in Android Auto's settings, tap **Version and permission info** about ten
+  times. While Android Auto is connected, its notification on the phone then has
+  a screenshot link.
 - **Cluster map:** the map in the cluster, without the dials. Connect the phone
   with a cable for it: wireless Android Auto needs the Wi-Fi that the app uses
   for the car. In some cars it cannot work; the app says so then.

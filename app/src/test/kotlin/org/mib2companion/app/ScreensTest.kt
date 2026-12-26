@@ -142,7 +142,7 @@ class ScreensTest {
         draw("g2-own", s.copy(note = a.getString(R.string.shot_own_map)))
         draw("h-saved", s.copy(saved = "Saved: x")).let { assertEquals("Done", it.text(R.id.runMain)); assertEquals("Saved: x", it.text(R.id.runText)) }
         assertTrue(!draw("g3-failed", s.copy(file = null, failed = true, note = "The centre screen shows a video, such as Android Auto. This app can only take pictures of the car's own screens.\n\n" +
-"The phone can take one of Android Auto: while it is connected, its notification on the phone has a screenshot link.")).shown(R.id.picture))
+"The phone can take one of Android Auto: turn on Android Auto's developer settings, and its notification on the phone has a screenshot link while it is connected.")).shown(R.id.picture))
     }
 
     /** The map of a C7.5 is 298 high, in a picture of 480. */
