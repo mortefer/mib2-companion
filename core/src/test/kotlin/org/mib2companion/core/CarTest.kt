@@ -103,6 +103,9 @@ class CarTest {
         assertEquals("ro", state())
         assertEquals("", sh("ls /fs; ls /mnt/app/mib2companion | grep -v ClusterMap | grep -v new; ls /mnt/app/mib2companion/new"))
         assertTrue("Hook: installed" in map.status(null))
+        // The installer leaves the player out, and only says nothing, when its file cannot be run.
+        assertEquals("same", sh("p=ClusterMap/stream-player; cd /mnt/app/navigation; [ -x stream-player ] && " +
+            "[ \"`cksum < stream-player`\" = \"`cksum < /card/\$p`\" ] && echo same || echo missing or old"))
 
         val out = ByteArrayOutputStream()
         assertTrue(map.logs(null, out) > 3)

@@ -72,13 +72,18 @@ you have to let the phone in again.
 | Find the car, connect | works | works |
 | Let the phone in from another device | works | |
 | Let the phone in with a card made by the app | works, app 0.6: the update started by itself | |
-| Install, restart | works, app 0.4 (over an earlier version) | works |
+| Install, restart | works, app 0.4 (over an earlier version, see below) | works (over an earlier version, see below) |
 | Status, Get logs | work, app 0.6 | |
 | Screenshot, cluster map | works, app 0.7 (Android Auto by cable) | |
 | Screenshot, centre screen | works, app 0.7 (the car's own screens) | |
 | Uninstall | not yet, only against a stand-in car | works |
 
 An empty field: not known or not tried. Other cars: not tried yet.
+
+**Installed with app 0.7.4 or older?** Update the app and install your build
+once more. Those versions left out the program that draws the map in the
+cluster: the car kept the one from an earlier installation, and a car without
+one shows no phone map there.
 
 ## If something goes wrong
 

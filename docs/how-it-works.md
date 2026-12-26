@@ -91,6 +91,11 @@ card nor ClusterMap in the car. The picture is in the unit's `/tmp` until it is 
 - The installer makes `/mnt/app` read-only part way and still writes to `logs/`
   and `backups/` beside itself, so there both are links to `/tmp`, where its own
   card-free mode puts them. `testcar/` has storage that really is read-only.
+- Every file is written with `chmod 755`, the rights files on an SD card have in
+  the car. `enable_hook.sh` installs `stream-player` only when it is runnable and
+  says nothing otherwise: up to v0.7.4 the car kept its old player (found in
+  the A6, 2026-12-26, when a new build's functions did nothing). `CarTest`
+  compares the installed player with the build's.
 - Settings: a zip whose `gal_dualscreen.conf` was edited brings its own. Else a
   new build takes over the owner's lines (the installer does), and the same
   build again uses the last install's file.
