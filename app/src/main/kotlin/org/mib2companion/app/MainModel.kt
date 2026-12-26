@@ -1,0 +1,247 @@
+package org.mib2companion.app
+
+import android.app.Application
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.DocumentsContract
+import androidx.annotation.StringRes
+import androidx.documentfile.provider.DocumentFile
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.MutableLiveData
+import org.mib2companion.core.Build
+import org.mib2companion.core.Car
+import org.mib2companion.core.ClusterMap
+import org.mib2companion.core.KeyRefused
+import org.mib2companion.core.NotTheCar
+import org.mib2companion.core.PhoneKey
+import org.mib2companion.core.Problem
+import org.mib2companion.core.SdPackage
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+
+enum class Screen { SETUP, CARD_GUIDE, DEVICE_GUIDE, SSH_GUIDE, HOME, RUN }
+
+/** Why there is no car. */
+enum class Trouble(@StringRes val title: Int, @StringRes val text: Int) {
+    NO_WIFI(R.string.home_no_wifi, R.string.home_no_wifi_text),
+    OTHER_WIFI(R.string.home_other_wifi, R.string.home_other_wifi_text),
+    REFUSED(R.string.home_refused, R.string.home_refused_text),
+}
+
+enum class Task(@StringRes val first: Int, @StringRes val done: Int, @StringRes val doneText: Int) {
+    INSTALL(R.string.step_start, R.string.done_install, R.string.done_restart),
+    UNINSTALL(R.string.step_start, R.string.done_uninstall, R.string.done_restart),
+    LOGS(R.string.step_start, R.string.done_logs, R.string.done_logs_text),
+    STATUS(R.string.step_status, R.string.done_status, 0),
+}
+
+data class State(
+    val screen: Screen = Screen.HOME,
+    /** Where Back leads from a guide. */
+    val from: Screen = Screen.HOME,
+    val busy: Boolean = false,
+    val host: String = "",
+    val car: ClusterMap.Info? = null,
+    val trouble: Trouble? = null,
+    /** The version of the build kept on this phone. */
+    val build: String? = null,
+    /** What went wrong, or was done, on the current screen. */
+    val note: String? = null,
+    val task: Task = Task.INSTALL,
+    val step: ClusterMap.Step? = null,
+    val progress: Pair<Int, Int>? = null,
+    val failed: Boolean = false,
+    val output: String = "",
+    val details: Boolean = false,
+    val logs: File? = null,
+)
+
+/** Does the work on one thread, and keeps it going when the screen turns. */
+class MainModel(app: Application) : AndroidViewModel(app) {
+    private val prefs = app.getSharedPreferences("app", 0)
+    private val keptBuild = File(app.filesDir, "build.zip")
+    private var now = State(
+        screen = if (prefs.getBoolean("setupDone", false)) Screen.HOME else Screen.SETUP,
+        build = prefs.getString("build", null).takeIf { keptBuild.exists() },
+    )
+    val state = MutableLiveData(now)
+    private var place: Place? = null
+    private val worker = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+
+    /** An address typed by the owner; empty finds the car by itself. */
+    var address: String
+        get() = prefs.getString("address", "")!!
+        set(v) { prefs.edit().putString("address", v).apply(); place = null; set { copy(car = null, trouble = null, note = null) } }
+
+    private fun str(@StringRes id: Int) = getApplication<Application>().getString(id)
+
+    private fun set(change: State.() -> State) {
+        if (Looper.myLooper() == Looper.getMainLooper()) { now = now.change(); state.value = now } else main.post { set(change) }
+    }
+
+    private fun say(line: String) = set { copy(output = (output + line + "\n").takeLast(60_000)) }
+
+    /** Made at the first use; stays in the app's own storage. */
+    private val key: PhoneKey by lazy {
+        val dir = getApplication<Application>().filesDir
+        val priv = File(dir, "key"); val pub = File(dir, "key.pub")
+        if (priv.exists() && pub.exists()) PhoneKey(priv.readBytes(), pub.readText().trim())
+        else PhoneKey.create().also { priv.writeBytes(it.privatePem); pub.writeText(it.publicLine) }
+    }
+
+    fun show(screen: Screen) = set { if (busy) this else copy(screen = screen, from = this.screen, note = null, details = false) }
+
+    fun skipSetup() { setupDone(); show(Screen.HOME) }
+
+    fun toggleDetails() = set { copy(details = !details) }
+
+    private fun setupDone() = prefs.edit().putBoolean("setupDone", true).apply()
+
+    /** Runs [job]; a problem becomes the screen's note, and [failed] what the state then says. */
+    private fun work(start: State.() -> State, failed: State.() -> State = { this }, job: () -> Unit) {
+        if (now.busy) return
+        set { start().copy(busy = true, note = null) }
+        worker.execute {
+            val problem = try {
+                job()
+                null
+            } catch (e: KeyRefused) {
+                noCar(Trouble.REFUSED)
+            } catch (e: NotTheCar) {
+                noCar(Trouble.OTHER_WIFI)
+            } catch (e: NotHere) {
+                noCar(if (e.onWifi) Trouble.OTHER_WIFI else Trouble.NO_WIFI)
+            } catch (e: Problem) {
+                e.message
+            } catch (e: Exception) {
+                "Something went wrong: $e"
+            }
+            set { (if (problem == null) this else copy(note = problem).failed()).copy(busy = false, progress = null) }
+        }
+    }
+
+    /** Leaves the reason on Home, and returns it for the screen that asked. */
+    private fun noCar(why: Trouble): String {
+        place = null
+        set { copy(trouble = why, car = null) }
+        return str(why.title) + ". " + str(why.text)
+    }
+
+    private fun connect(): Car {
+        val p = place ?: throw NotHere(false)
+        return Car.connect(p.host, key.privatePem, open = p::socket)
+    }
+
+    private fun map() = ClusterMap(::connect, ::say, { s -> set { copy(step = s, progress = null) } }) { done, all -> set { copy(progress = done to all) } }
+
+    /** Keeps looking for [waitMs]: after the Wi-Fi settings, the phone may still be joining. */
+    private fun find(waitMs: Long = 0) {
+        val end = System.nanoTime() + waitMs * 1_000_000
+        var p: Place? = null
+        while (p == null) p = try {
+            Finder(getApplication()).find(address)
+        } catch (e: NotHere) {
+            if (System.nanoTime() > end) throw e
+            Thread.sleep(1_000)
+            null
+        }
+        place = p
+        set { copy(host = p.host) }
+        refresh()
+    }
+
+    private fun refresh() {
+        val i = map().info()
+        setupDone()
+        set { copy(car = i, trouble = null) }
+    }
+
+    fun findCar(waitMs: Long = 0) = work({ copy(screen = Screen.HOME, car = null, trouble = null) }) { find(waitMs) }
+
+    /** Set when the owner goes to the Wi-Fi settings from here: look for the car on the way back. */
+    var lookOnReturn = false
+
+    /** A task in the car, on the progress screen; finds the car first when that was not done yet. */
+    private fun run(task: Task, job: (ClusterMap) -> Unit) =
+        work({ copy(screen = Screen.RUN, task = task, step = null, progress = null, failed = false, output = "", details = false, logs = null) }, { copy(failed = true) }) {
+            if (place == null) find()
+            job(map())
+        }
+
+    private fun kept(): Build? = if (keptBuild.exists()) keptBuild.inputStream().use(Build::read) else null
+
+    fun install() = run(Task.INSTALL) {
+        if (!it.install(kept() ?: throw Problem(str(R.string.home_no_build)))) throw Problem(str(R.string.run_failed))
+        refreshQuietly()
+    }
+
+    fun uninstall() = run(Task.UNINSTALL) { if (!it.uninstall(kept())) throw Problem(str(R.string.run_failed)); refreshQuietly() }
+
+    fun status() = run(Task.STATUS) { say(it.status(kept())); set { copy(details = true) } }
+
+    fun logs() = run(Task.LOGS) { m ->
+        val dir = File(getApplication<Application>().cacheDir, "logs").apply { deleteRecursively(); mkdirs() }
+        val f = File(dir, "clustermap-logs-${SimpleDateFormat("yyyyMMdd-HHmm", Locale.ROOT).format(Date())}.zip")
+        val n = f.outputStream().use { m.logs(kept(), it) }
+        say("$n files from the car.")
+        set { copy(logs = f) }
+    }
+
+    fun again() = when (now.task) { Task.INSTALL -> install(); Task.UNINSTALL -> uninstall(); Task.LOGS -> logs(); Task.STATUS -> status() }
+
+    /** The task itself worked: losing the Wi-Fi right after it must not call it failed. */
+    private fun refreshQuietly() = try { refresh() } catch (_: Exception) { set { copy(car = null) } }
+
+    /** Checks a build and keeps a copy: it is chosen at home, and the file may be gone at the car. */
+    fun openBuild(uri: Uri) = work({ copy(screen = Screen.HOME) }) {
+        val fresh = File(keptBuild.path + ".new")
+        getApplication<Application>().contentResolver.openInputStream(uri)?.use { i -> fresh.outputStream().use { i.copyTo(it) } }
+            ?: throw Problem("Could not open this file.")
+        val b = try { fresh.inputStream().use(Build::read) } catch (e: Problem) { fresh.delete(); throw e }
+        if (!fresh.renameTo(keptBuild)) throw Problem("Could not keep a copy of the build. Is the phone full?")
+        prefs.edit().putString("build", b.version).apply()
+        set { copy(build = b.version) }
+    }
+
+    private fun cardFiles() = SdPackage.files(getApplication<Application>().assets.open("add-ssh-key.zip"), key)
+
+    fun saveZip(uri: Uri) = work({ this }) {
+        val out = getApplication<Application>().contentResolver.openOutputStream(uri) ?: throw Problem("Could not write this file.")
+        out.use { SdPackage.writeZip(cardFiles(), it) }
+        throw Said(R.string.zip_saved)
+    }
+
+    fun writeCard(tree: Uri) = work({ this }) {
+        val app = getApplication<Application>()
+        val root = DocumentFile.fromTreeUri(app, tree) ?: throw Said(R.string.card_failed)
+        // Only the top of a drive: the unit does not look in folders. Never over another package.
+        if (!DocumentsContract.getTreeDocumentId(tree).endsWith(":")) throw Said(R.string.card_failed)
+        if (listOf("metainfo2.txt", "Swdlautorun.txt", "AddSSHKey", "ClusterMap", "Toolbox").any { root.findFile(it) != null }) throw Said(R.string.card_not_empty)
+        for ((name, data) in cardFiles()) {
+            val parts = name.split('/')
+            var dir = root
+            for (d in parts.dropLast(1)) dir = dir.findFile(d) ?: dir.createDirectory(d) ?: throw Said(R.string.card_failed)
+            // octet-stream, or Android adds an extension of its own to the name.
+            val f = dir.createFile("application/octet-stream", parts.last()) ?: throw Said(R.string.card_failed)
+            app.contentResolver.openOutputStream(f.uri)?.use { it.write(data) } ?: throw Said(R.string.card_failed)
+            val back = app.contentResolver.openInputStream(f.uri)?.use { it.readBytes() }
+            if (f.name != parts.last() || back == null || !back.contentEquals(data)) throw Said(R.string.card_failed)
+        }
+        throw Said(R.string.card_written)
+    }
+
+    /** The command holds this phone's key, made here if it is the first use. */
+    fun withCommand(use: (String) -> Unit) = work({ this }) {
+        val c = key.allowCommand
+        main.post { use(c) }
+        throw Said(R.string.command_copied)
+    }
+
+    /** Ends a job with a note for the screen, good or bad. */
+    private fun Said(@StringRes id: Int) = Problem(str(id))
+}

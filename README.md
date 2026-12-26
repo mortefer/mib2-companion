@@ -1,0 +1,69 @@
+# MIB2 Companion
+
+An Android app that installs [MIB Cluster Map](https://github.com/MacsInSpace/mib-cluster-map)
+on an Audi/VW MIB2 High unit over the car's own Wi-Fi. No SD card, no laptop.
+It also shows the status, fetches the logs and uninstalls.
+
+**Early version, at your own risk.** It changes files on your car's unit. Use
+it on your own car only.
+
+<p>
+  <img src="docs/screenshots/1-find.png" width="19%" alt="Not connected, with the Find car button">
+  <img src="docs/screenshots/2-copying.png" width="19%" alt="Copying to the car, 17%">
+  <img src="docs/screenshots/3-installing.png" width="19%" alt="Installing in the car">
+  <img src="docs/screenshots/4-installed.png" width="19%" alt="Installed: hold the power button for 10 seconds">
+  <img src="docs/screenshots/5-connected.png" width="19%" alt="Connected: the build is in the car">
+</p>
+
+## What you need
+
+- A MIB2 **High** unit that MIB Cluster Map supports.
+- SSH in the car, from the [MIB2 Toolbox](https://github.com/jilleb/mib2-toolbox).
+  The app has the steps under **No SSH in the car yet?**
+- A phone with Android 8 or later.
+- A MIB Cluster Map build (the release zip, not unpacked).
+
+## Use
+
+1. Get the APK from [Releases](../../releases/latest) and open it on the phone.
+2. **Once per phone:** let the phone into the car. Either with a separate, empty
+   SD card that the app prepares, or from a device that already gets in over SSH.
+3. While you have internet, tap **On this phone** and choose the build zip.
+4. In the car, ignition on: join the car's Wi-Fi, tap **Find car**, then
+   **Install** or **Update**.
+5. When it says **Installed**, hold the car's power button for 10 seconds.
+
+Update the app over the old one. If you remove it first, its key is gone and
+you have to let the phone in again.
+
+## Tested in a car
+
+| | A6 C7.5, MHI2_ER_AU57x_K3663 |
+|---|---|
+| Find the car, connect | works |
+| Let the phone in from another device | works |
+| Install (over an earlier version) | works, app 0.4 |
+| Status, Get logs, Uninstall | not yet, only against a stand-in car |
+| Let the phone in with a card made by the app | not yet |
+
+Other cars: not tried yet.
+
+## If something goes wrong
+
+- **Details** shows what the car said. **Uninstall** (⋮ menu) puts the original back.
+- An SD card with MIB Cluster Map works as before, for installing and uninstalling.
+
+## Privacy
+
+The app talks to the car only. The phone's key is made on the phone and stays
+there; the car gets the public half.
+
+## For developers
+
+[docs/how-it-works.md](docs/how-it-works.md). Build with `./gradlew :app:assembleRelease`
+(JDK 17, Android SDK 36, Python 3).
+
+## Licence
+
+GPL-3.0, see [LICENSE](LICENSE). Others' work in it: [licences.txt](app/src/main/assets/licences.txt),
+also in the app under ⋮ > Licences.
