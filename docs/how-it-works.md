@@ -20,8 +20,8 @@ phone's key.
 State 2026-12-26, first tries in a real car (an A6 C7.5, K3663, build
 v1.2.24-86): finding the car, the app's key by way of Termius and the copying
 work. v0.3 then stopped at 99 %: it ended with `rmdir`, which units lack.
-v0.4 does without it and INSTALLED: `CLUSTERMAP_INSTALL_OK`. Not
-confirmed yet: the start after the restart, Status, Get logs, Uninstall. The stand-in
+v0.4 does without it and installed (`CLUSTERMAP_INSTALL_OK`); everything worked
+after the restart. Not confirmed yet: Status, Get logs, Uninstall. The stand-in
 car now lacks the same commands as a real unit (`testcar/Dockerfile`). Links to
 `/tmp` and moving a folder on `/mnt/app` (qnx6) work in the car.
 

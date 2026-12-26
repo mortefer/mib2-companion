@@ -63,6 +63,8 @@ class ScreensTest {
         assertEquals("Open Wi-Fi settings", draw("4c-otherwifi", State(trouble = Trouble.OTHER_WIFI, build = new)).also { assertTrue(it.shown(R.id.homeSsh) && !it.shown(R.id.logs)) }.text(R.id.main))
         assertTrue(draw("3b-ssh", State(Screen.SSH_GUIDE)).shown(R.id.toolboxGet))
         assertEquals("Update ClusterMap", draw("6-home", State(car = old, build = new)).text(R.id.main))
+        assertTrue(!draw("6b-nobuild", State(car = old)).shown(R.id.change))
+        assertTrue(draw("6-home", State(car = old, build = new)).shown(R.id.change))
         assertEquals("Install again", draw("7-same", State(car = old, build = old.version)).text(R.id.main))
         assertEquals("Install ClusterMap", draw("8-first", State(car = ClusterMap.Info(old.train, false, null, false), build = new)).text(R.id.main))
     }

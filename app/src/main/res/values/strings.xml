@@ -53,6 +53,7 @@
     <string name="update">Update ClusterMap</string>
     <string name="install_again">Install again</string>
     <string name="fact_car">In the car</string>
+    <string name="change">Change</string>
     <string name="fact_phone">On this phone</string>
     <string name="not_checked">Not checked yet</string>
     <string name="not_installed">No ClusterMap</string>

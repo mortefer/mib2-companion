@@ -42,7 +42,7 @@ you have to let the phone in again.
 |---|---|
 | Find the car, connect | works |
 | Let the phone in from another device | works |
-| Install (over an earlier version) | works, app 0.4 |
+| Install (over an earlier version), restart | works, app 0.4 |
 | Status, Get logs, Uninstall | not yet, only against a stand-in car |
 | Let the phone in with a card made by the app | not yet |
 

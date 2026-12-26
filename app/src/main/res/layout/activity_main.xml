@@ -37,6 +37,7 @@
                 <TextView
             android:id="@+id/factPhone"
             style="@style/FactValue" />
+                <TextView android:id="@+id/change" style="@style/FactName" android:layout_marginStart="14dp" android:layout_marginEnd="0dp" android:text="@string/change" android:textColor="@color/ring_red" />
             </LinearLayout>
             <Space android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:minHeight="24dp" />
             <com.google.android.material.button.MaterialButton

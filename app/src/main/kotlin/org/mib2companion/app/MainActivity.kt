@@ -203,6 +203,7 @@ class MainActivity : ComponentActivity() {
             else -> car.version ?: getString(R.string.installed_unknown)
         }
         ui.factPhone.text = s.build ?: getString(R.string.choose_build)
+        ui.change.isVisible = s.build != null
         for (b in listOf(ui.main, ui.more, ui.factPhoneRow)) b.isEnabled = !s.busy
         val lost = !s.busy && (s.trouble == Trouble.NO_WIFI || s.trouble == Trouble.OTHER_WIFI)
         ui.carRow.isVisible = !lost
