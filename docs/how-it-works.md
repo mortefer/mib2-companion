@@ -21,7 +21,9 @@ State 2026-12-26, first tries in a real car (an A6 C7.5, K3663, build
 v1.2.24-86): finding the car, the app's key by way of Termius and the copying
 work. v0.3 then stopped at 99 %: it ended with `rmdir`, which units lack.
 v0.4 does without it and installed (`CLUSTERMAP_INSTALL_OK`); everything worked
-after the restart. Not confirmed yet: Status, Get logs, Uninstall. The stand-in
+after the restart. With v0.6 the card made by the app started by itself, added the
+key (`ADDSSHKEY_OK`) and the app then connected; Status and Get logs work too (a complete zip of 30 files).
+Not confirmed yet: Uninstall. The stand-in
 car now lacks the same commands as a real unit (`testcar/Dockerfile`). Links to
 `/tmp` and moving a folder on `/mnt/app` (qnx6) work in the car.
 
@@ -63,7 +65,8 @@ To look by hand over SSH: `/mnt/app/mib2companion/ClusterMap` (the build),
 - Settings: a zip whose `gal_dualscreen.conf` was edited brings its own. Else a
   new build takes over the owner's lines (the installer does), and the same
   build again uses the last install's file.
-- The green menu's ClusterMap entries still run from an SD card.
+- The green menu's ClusterMap entries still run from an SD card: it has to be in
+  the slot to use them.
 - The car is known by its SSH greeting (`OpenSSH_5.2 QNX_Secure_Shell`), read
   before anything is sent. Home routers have SSH too: one was taken for the car.
 - `SSH in the car` in the app links to the MIB2 Toolbox and its SSH-Login page.

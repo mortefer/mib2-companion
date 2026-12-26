@@ -24,6 +24,13 @@ class ScreensTest {
     private val new = "v1.2.24-84-g7d13bd9"
     private val long = (1..30).joinToString("\n") { "Line $it of what the car said while installing" }
 
+    /** The view models' factory keeps the first test's application for good, and with it the settings: forget those. */
+    @org.junit.Before fun freshApp() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val first = androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.getInstance(app).create(MainModel::class.java).getApplication<android.app.Application>()
+        first.getSharedPreferences("app", 0).edit().clear().commit()
+    }
+
     private fun draw(name: String, s: State): MainActivity {
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         androidx.lifecycle.ViewModelProvider(a)[MainModel::class.java].state.value = s
@@ -40,11 +47,55 @@ class ScreensTest {
 
     @Test fun firstStartOffersSetupAndSkipLeadsHome() {
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        assertEquals("I've done this, connect to the car", a.text(R.id.skip))
         assertTrue(a.shown(R.id.skip))
         a.findViewById<View>(R.id.skip).performClick()
         assertTrue(a.shown(R.id.homeTitle) && !a.shown(R.id.skip))
         // and it stays skipped at the next start
         assertTrue(Robolectric.buildActivity(MainActivity::class.java).setup().get().shown(R.id.homeTitle))
+    }
+
+    /** The key is on its way to the car: closing the app must not lead back to the first step. */
+    @Test fun aSavedZipIsRemembered() = rememberedAfter { _, m ->
+        val zip = android.net.Uri.parse("content://test/add-ssh-key.zip")
+        val out = java.io.ByteArrayOutputStream()
+        org.robolectric.Shadows.shadowOf(m.getApplication<android.app.Application>().contentResolver).registerOutputStream(zip, out)
+        m.saveZip(zip);
+        { assertTrue("the zip was not written", out.size() > 0) }
+    }
+
+    @Test fun aCopiedCommandIsRemembered() = rememberedAfter { _, m ->
+        var command = ""
+        m.withCommand { command = it };
+        { assertTrue("no command", "KEY_ADDED" in command) }
+    }
+
+    @Test fun aFailedZipIsNotRemembered() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val m = androidx.lifecycle.ViewModelProvider(a)[MainModel::class.java]
+        m.saveZip(android.net.Uri.parse("file:///no/such/folder/x.zip"))
+        settle(m)
+        assertTrue(Robolectric.buildActivity(MainActivity::class.java).setup().get().shown(R.id.skip))
+    }
+
+    private fun rememberedAfter(step: (MainActivity, MainModel) -> () -> Unit) {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        assertTrue(a.shown(R.id.skip))
+        val check = step(a, androidx.lifecycle.ViewModelProvider(a)[MainModel::class.java])
+        settle(androidx.lifecycle.ViewModelProvider(a)[MainModel::class.java])
+        check()
+        assertTrue(a.shown(R.id.skip)) // it stays on its screen until the next start
+        assertTrue(Robolectric.buildActivity(MainActivity::class.java).setup().get().let { it.shown(R.id.homeTitle) && !it.shown(R.id.skip) })
+    }
+
+    /** Lets the model's own thread finish. */
+    private fun settle(m: MainModel) {
+        for (i in 1..1_000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            if (!m.state.value!!.busy) return
+            Thread.sleep(10)
+        }
+        throw AssertionError("still busy")
     }
 
     @Test fun licencesAreInTheApp() {

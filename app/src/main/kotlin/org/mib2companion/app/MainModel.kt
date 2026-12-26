@@ -100,6 +100,7 @@ class MainModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleDetails() = set { copy(details = !details) }
 
+    /** The next start opens Home: connected once, or the key is on its way to the car. If it did not arrive, the car says so there. */
     private fun setupDone() = prefs.edit().putBoolean("setupDone", true).apply()
 
     /** Runs [job]; a problem becomes the screen's note, and [failed] what the state then says. */
@@ -213,6 +214,7 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     fun saveZip(uri: Uri) = work({ this }) {
         val out = getApplication<Application>().contentResolver.openOutputStream(uri) ?: throw Problem("Could not write this file.")
         out.use { SdPackage.writeZip(cardFiles(), it) }
+        setupDone()
         throw Said(R.string.zip_saved)
     }
 
@@ -232,6 +234,7 @@ class MainModel(app: Application) : AndroidViewModel(app) {
             val back = app.contentResolver.openInputStream(f.uri)?.use { it.readBytes() }
             if (f.name != parts.last() || back == null || !back.contentEquals(data)) throw Said(R.string.card_failed)
         }
+        setupDone()
         throw Said(R.string.card_written)
     }
 
@@ -239,6 +242,7 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     fun withCommand(use: (String) -> Unit) = work({ this }) {
         val c = key.allowCommand
         main.post { use(c) }
+        setupDone()
         throw Said(R.string.command_copied)
     }
 

@@ -15,7 +15,7 @@
     <string name="ssh_text">SSH comes with the free MIB2 Toolbox. It is for MIB2 High units only, and at your own risk.\n\n1. Download the Toolbox: Code, Download ZIP. Unpack it on an empty card (FAT32).\n\n2. Put it in the car as the only card. Hold MENU, then choose Software updates, Update, the SD card, MQB Coding MIB2 Toolbox. Press Cancel at the error-code question.\n\n3. Leave the card in. Hold MENU, then open Testmode, Green Developer Menu, mqbcoding, customization, advanced, Install SSHD service.\n\n4. When it says Done, come back here and let this phone in.</string>
     <string name="toolbox_page">Get the MIB2 Toolbox</string>
     <string name="ssh_page">More about SSH in the car</string>
-    <string name="skip">Skip, this phone is already allowed</string>
+    <string name="skip">I\'ve done this, connect to the car</string>
 
     <string name="card_title">With an SD card</string>
     <string name="card_text">1. Take a separate, empty card (FAT32). Not the one with ClusterMap or the Toolbox on it.\n\n2. Write the files to it below. A zip has to be unpacked at the top of the card, not in a folder.\n\n3. Put the card in the car. If nothing starts in two minutes, hold MENU and choose Software updates, Update, SD.\n\n4. Press Cancel at the error-code question. The unit restarts.\n\n5. Join the car\'s Wi-Fi and find the car.</string>

@@ -1,11 +1,22 @@
 # MIB2 Companion
 
+[![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-optional-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/mortefer)
+
+This app is free. If it helped you, you can buy me a coffee. A donation does not
+buy support or a guarantee.
+
 An Android app that installs [MIB Cluster Map](https://github.com/MacsInSpace/mib-cluster-map)
 on an Audi/VW MIB2 High unit over the car's own Wi-Fi. No SD card, no laptop.
 It also shows the status, fetches the logs and uninstalls.
 
 **Early version, at your own risk.** It changes files on your car's unit. Use
 it on your own car only.
+
+> **This app is for debugging:** trying builds quickly, reading the status and
+> fetching logs. The normal way to install MIB Cluster Map is the SD card.
+>
+> **The green menu (GEM) still needs the SD card.** Its ClusterMap entries run
+> from the card, so keep a card with MIB Cluster Map in the slot when you use them.
 
 <p>
   <img src="docs/screenshots/1-find.png" width="19%" alt="Not connected, with the Find car button">
@@ -43,8 +54,9 @@ you have to let the phone in again.
 | Find the car, connect | works |
 | Let the phone in from another device | works |
 | Install (over an earlier version), restart | works, app 0.4 |
-| Status, Get logs, Uninstall | not yet, only against a stand-in car |
-| Let the phone in with a card made by the app | not yet |
+| Status, Get logs | work, app 0.6 |
+| Let the phone in with a card made by the app | works, app 0.6: the update started by itself |
+| Uninstall | not yet, only against a stand-in car |
 
 Other cars: not tried yet.
 
@@ -62,6 +74,13 @@ there; the car gets the public half.
 
 [docs/how-it-works.md](docs/how-it-works.md). Build with `./gradlew :app:assembleRelease`
 (JDK 17, Android SDK 36, Python 3).
+
+## My other projects
+
+- [TSR Eastern Europe](https://github.com/mortefer/tsr-eastern-europe): makes traffic sign
+  recognition work in Eastern European countries where Audi blocks it.
+- [Faultline](https://github.com/mortefer/faultline): reads and clears fault codes on VAG cars
+  from an Android phone, through a VNCI 6154A.
 
 ## Licence
 
