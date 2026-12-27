@@ -108,10 +108,10 @@ class ScreensTest {
         draw("1-setup", State(Screen.SETUP))
         draw("2-card", State(Screen.CARD_GUIDE, note = "Saved."))
         draw("3-device", State(Screen.DEVICE_GUIDE))
-        assertEquals("Find car", draw("4-away", State(build = new)).text(R.id.main))
+        assertEquals("Find car", draw("4-away", State(build = new)).text(R.id.second))
         assertEquals("Let this phone in", draw("5-refused", State(trouble = Trouble.REFUSED, note = "x", build = new)).text(R.id.main))
-        assertEquals("Open Wi-Fi settings", draw("4b-nowifi", State(trouble = Trouble.NO_WIFI, build = new)).also { assertTrue(it.shown(R.id.lookAgain) && !it.shown(R.id.homeSsh)) }.text(R.id.main))
-        assertEquals("Open Wi-Fi settings", draw("4c-otherwifi", State(trouble = Trouble.OTHER_WIFI, build = new)).also { assertTrue(it.shown(R.id.homeSsh) && !it.shown(R.id.logs)) }.text(R.id.main))
+        assertEquals("Open Wi-Fi settings", draw("4b-nowifi", State(trouble = Trouble.NO_WIFI, build = new)).also { assertTrue(it.shown(R.id.lookAgain) && !it.shown(R.id.homeSsh)) }.text(R.id.second))
+        assertEquals("Open Wi-Fi settings", draw("4c-otherwifi", State(trouble = Trouble.OTHER_WIFI, build = new)).also { assertTrue(it.shown(R.id.homeSsh) && !it.shown(R.id.logs)) }.text(R.id.second))
         assertTrue(draw("3b-ssh", State(Screen.SSH_GUIDE)).shown(R.id.toolboxGet))
         assertEquals("Update ClusterMap", draw("6-home", State(car = old, build = new)).text(R.id.main))
         assertTrue(!draw("6b-nobuild", State(car = old)).shown(R.id.change))
@@ -121,21 +121,21 @@ class ScreensTest {
     }
 
     /** The second way to the car's Wi-Fi is offered only while there is no car, and the first stays. */
-    @Test fun joinIsOfferedBesideTheOldWay() {
+    @Test fun joinComesFirstAndTheOldWaySecond() {
         for ((name, s) in listOf("4-away" to State(build = new), "4b-nowifi" to State(trouble = Trouble.NO_WIFI, build = new), "4c-otherwifi" to State(trouble = Trouble.OTHER_WIFI, build = new)))
-            draw(name, s).let { assertTrue(name, it.shown(R.id.join) && it.shown(R.id.main)) }
-        for (s in listOf(State(trouble = Trouble.REFUSED), State(car = old, build = new), State(busy = true))) assertTrue(!draw("4d-none", s).shown(R.id.join))
+            draw(name, s).let { assertTrue(name, it.text(R.id.main) == "Connect to the car's Wi-Fi" && it.shown(R.id.second)) }
+        for (s in listOf(State(trouble = Trouble.REFUSED), State(car = old, build = new), State(busy = true))) assertTrue(!draw("4d-none", s).shown(R.id.second))
         assertEquals("Connecting to the car's Wi-Fi", draw("4e-joining", State(busy = true, joining = true, build = new)).text(R.id.homeTitle))
     }
 
-    @Test @Config(sdk = [28]) fun joinNeedsAndroid10() = assertTrue(!draw("4f-android9", State(build = new)).shown(R.id.join))
+    @Test @Config(sdk = [28]) fun joinNeedsAndroid10() = draw("4f-android9", State(build = new)).let { assertTrue(!it.shown(R.id.second) && it.text(R.id.main) == "Find car") }
 
     @Test fun joinAsksForTheNameOnceAndSaysWhenItFails() {
         org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication().packageManager).setSystemFeature(android.content.pm.PackageManager.FEATURE_COMPANION_DEVICE_SETUP, false)
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         val m = androidx.lifecycle.ViewModelProvider(a)[MainModel::class.java]
         m.skipSetup()
-        a.findViewById<View>(R.id.join).performClick()
+        a.findViewById<View>(R.id.main).performClick()
         val d = org.robolectric.shadows.ShadowDialog.getLatestDialog() as android.app.Dialog
         val ok = d.findViewById<View>(android.R.id.button1)
         fun field(id: Int): android.widget.EditText = arrayListOf<View>().also { d.window!!.decorView.findViewsWithText(it, a.getString(id), View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION) }.first() as android.widget.EditText
@@ -158,12 +158,12 @@ class ScreensTest {
         assertTrue(a.text(R.id.homeText), a.text(R.id.homeText).startsWith("Could not join"))
         assertTrue(org.robolectric.Shadows.shadowOf(cm).networkCallbacks.isEmpty())
         // Never found a car on it: asked again. After the car was there: not any more.
-        a.findViewById<View>(R.id.join).performClick()
+        a.findViewById<View>(R.id.main).performClick()
         val second = org.robolectric.shadows.ShadowDialog.getLatestDialog()
         assertTrue(second !== d && second.isShowing)
         second.dismiss()
         m.carsWifi()
-        a.findViewById<View>(R.id.join).performClick()
+        a.findViewById<View>(R.id.main).performClick()
         asked().onUnavailable()
         settle(m)
         assertTrue(org.robolectric.shadows.ShadowDialog.getLatestDialog() === second)
@@ -195,7 +195,7 @@ class ScreensTest {
         assertEquals("logged in for every look", 1, logins)
         wifi = false
         assertEquals("You are not on Wi-Fi", look())
-        assertTrue(a.shown(R.id.join) && a.text(R.id.main) == "Open Wi-Fi settings")
+        assertTrue(a.text(R.id.main) == "Connect to the car's Wi-Fi" && a.text(R.id.second) == "Open Wi-Fi settings")
         wifi = true; there = false // the unit is still starting
         assertEquals("Not connected", look())
         there = true
@@ -260,12 +260,12 @@ class ScreensTest {
         androidx.lifecycle.ViewModelProvider(a)[MainModel::class.java].skipSetup()
         val place = org.robolectric.Shadows.shadowOf(a.getSystemService(android.location.LocationManager::class.java))
         place.setLocationEnabled(false)
-        a.findViewById<View>(R.id.join).performClick()
+        a.findViewById<View>(R.id.main).performClick()
         assertTrue(dialog().has("Location switched on"))
         dialog().dismiss()
 
         place.setLocationEnabled(true)
-        a.findViewById<View>(R.id.join).performClick()
+        a.findViewById<View>(R.id.main).performClick()
         val list = org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowCompanionDeviceManager>(a.getSystemService(android.companion.CompanionDeviceManager::class.java))
         assertTrue(list.lastAssociationRequest != null)
         list.lastAssociationCallback.onFailure("none")

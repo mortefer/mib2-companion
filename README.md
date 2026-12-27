@@ -20,7 +20,7 @@ it on your own car only.
 > from the card, so keep a card with MIB Cluster Map in the slot when you use them.
 
 <p>
-  <img src="docs/screenshots/1-find.png" width="19%" alt="Not connected, with the Find car button">
+  <img src="docs/screenshots/1-find.png" width="19%" alt="Not connected, with the button Connect to the car's Wi-Fi">
   <img src="docs/screenshots/2-copying.png" width="19%" alt="Copying to the car, 17%">
   <img src="docs/screenshots/3-installing.png" width="19%" alt="Installing in the car">
   <img src="docs/screenshots/4-installed.png" width="19%" alt="Installed: hold the power button for 10 seconds">

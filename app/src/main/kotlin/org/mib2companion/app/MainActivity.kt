@@ -68,7 +68,6 @@ class MainActivity : ComponentActivity() {
         ui.noSsh.setOnClickListener { model.show(Screen.SSH_GUIDE) }
         ui.homeSsh.setOnClickListener { model.show(Screen.SSH_GUIDE) }
         ui.lookAgain.setOnClickListener { model.findCar() }
-        ui.join.setOnClickListener { if (model.wifiIsCars) model.joinCar() else chooseWifi() }
         ui.toolboxGet.setOnClickListener { open("https://github.com/jilleb/mib2-toolbox") }
         ui.toolboxSsh.setOnClickListener { open("https://github.com/jilleb/mib2-toolbox/wiki/SSH-Login") }
         ui.skip.setOnClickListener { model.skipSetup() }
@@ -275,8 +274,13 @@ class MainActivity : ComponentActivity() {
         }
         ui.homeTitle.setText(title)
         ui.homeText.text = s.note.takeIf { s.trouble == null && !s.busy } ?: if (s.joining) getString(text, model.wifiName) else getString(text)
-        ui.main.setText(button)
-        ui.main.setOnClickListener { act() }
+        // Without the car the app's own way in comes first; the phone's settings are the second one.
+        val join = canJoin && car == null && s.trouble != Trouble.REFUSED
+        ui.main.setText(if (join) R.string.join else button)
+        ui.main.setOnClickListener { if (!join) act() else if (model.wifiIsCars) model.joinCar() else chooseWifi() }
+        ui.second.isVisible = join && !s.busy
+        ui.second.setText(button)
+        ui.second.setOnClickListener { act() }
         ui.factCar.text = when {
             car == null -> getString(R.string.not_checked)
             !car.installed -> getString(R.string.not_installed)
@@ -290,7 +294,6 @@ class MainActivity : ComponentActivity() {
         ui.shot.isVisible = !lost
         ui.lostRow.isVisible = lost
         ui.homeSsh.isVisible = s.trouble == Trouble.OTHER_WIFI
-        ui.join.isVisible = canJoin && !s.busy && car == null && s.trouble != Trouble.REFUSED
         for (b in listOf(ui.logs, ui.status, ui.shot)) b.isEnabled = !s.busy && car != null
     }
 

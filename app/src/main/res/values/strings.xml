@@ -31,13 +31,13 @@
     <string name="zip_saved">Saved.</string>
 
     <string name="home_away">Not connected</string>
-    <string name="home_away_text">Join the car\'s Wi-Fi, then find the car.\n\nIf Android asks whether to stay connected without internet, leave the question unanswered: your mobile data then keeps working.</string>
+    <string name="home_away_text">Connect to the car\'s Wi-Fi. The app then finds the car by itself.\n\nIf Android asks whether to stay connected without internet, leave the question unanswered: your mobile data then keeps working.</string>
     <string name="home_looking">Looking for the car</string>
     <string name="home_looking_text">This can take a few seconds.</string>
     <string name="home_no_wifi">You are not on Wi-Fi</string>
-    <string name="home_no_wifi_text">Join the car\'s Wi-Fi. The app looks for the car when you come back.</string>
+    <string name="home_no_wifi_text">Connect to the car\'s Wi-Fi. The app then finds the car by itself.</string>
     <string name="home_other_wifi">This is not the car\'s Wi-Fi</string>
-    <string name="home_other_wifi_text">Join the car\'s Wi-Fi. The app looks for the car when you come back.\n\nIf this is the car\'s Wi-Fi, SSH is not in the car yet.</string>
+    <string name="home_other_wifi_text">Connect to the car\'s Wi-Fi. The app then finds the car by itself.\n\nIf this is the car\'s Wi-Fi, SSH is not in the car yet.</string>
     <string name="wifi_settings">Open Wi-Fi settings</string>
     <string name="join">Connect to the car\'s Wi-Fi</string>
     <string name="home_joining">Connecting to the car\'s Wi-Fi</string>
