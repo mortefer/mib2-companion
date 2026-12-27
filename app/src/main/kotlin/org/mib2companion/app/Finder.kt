@@ -25,22 +25,28 @@ class Place(val host: String, private val network: () -> Network?) {
 /** No car found; [onWifi]: the phone is on some Wi-Fi, just not one with the car. */
 class NotHere(val onWifi: Boolean) : Exception()
 
-class Finder(context: Context) {
+/** [joined]: the car's Wi-Fi when this app joined it itself; it goes before any other Wi-Fi. */
+class Finder(context: Context, private val joined: () -> Network? = { null }) {
     private val cm = context.getSystemService(ConnectivityManager::class.java)
 
-    /** [typed] first, then the Wi-Fi's own gateway (the car), then devices on this phone's hotspot. */
-    fun find(typed: String): Place {
+    val onWifi get() = wifi() != null
+
+    /** [near], then devices on this phone's hotspot. */
+    fun find(typed: String): Place = near(typed) ?: hotspot() ?: throw NotHere(onWifi)
+
+    /** [typed] first, then the Wi-Fi's own gateway (the car). Quick enough to look again and again. */
+    fun near(typed: String): Place? {
         val wifi = wifi()
         val near = listOfNotNull(typed.ifEmpty { null }) + (wifi?.let { gateways(it) } ?: emptyList())
         for (h in near.distinct()) for (net in listOfNotNull(wifi?.let { ::wifi }, { null })) {
             val p = Place(h, net)
             if (Car.answers(h, open = p::socket)) return p
         }
-        return hotspot() ?: throw NotHere(wifi != null)
+        return null
     }
 
     @Suppress("DEPRECATION") // allNetworks: the Wi-Fi without internet is not the active network.
-    private fun wifi(): Network? = cm.allNetworks.firstOrNull {
+    private fun wifi(): Network? = joined() ?: cm.allNetworks.firstOrNull {
         val c = cm.getNetworkCapabilities(it)
         c != null && c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
     }

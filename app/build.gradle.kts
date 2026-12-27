@@ -14,8 +14,8 @@ android {
         minSdk = 26
         // 37 needs the local-network permission as well; not taken on yet.
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.7.5"
+        versionCode = 19
+        versionName = "0.7.6"
     }
     signing?.let { (p, dir) ->
         signingConfigs.create("release") {

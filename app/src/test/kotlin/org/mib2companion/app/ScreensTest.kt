@@ -120,6 +120,163 @@ class ScreensTest {
         assertEquals("Install ClusterMap", draw("8-first", State(car = ClusterMap.Info(old.train, false, null, false), build = new)).text(R.id.main))
     }
 
+    /** The second way to the car's Wi-Fi is offered only while there is no car, and the first stays. */
+    @Test fun joinIsOfferedBesideTheOldWay() {
+        for ((name, s) in listOf("4-away" to State(build = new), "4b-nowifi" to State(trouble = Trouble.NO_WIFI, build = new), "4c-otherwifi" to State(trouble = Trouble.OTHER_WIFI, build = new)))
+            draw(name, s).let { assertTrue(name, it.shown(R.id.join) && it.shown(R.id.main)) }
+        for (s in listOf(State(trouble = Trouble.REFUSED), State(car = old, build = new), State(busy = true))) assertTrue(!draw("4d-none", s).shown(R.id.join))
+        assertEquals("Connecting to the car's Wi-Fi", draw("4e-joining", State(busy = true, joining = true, build = new)).text(R.id.homeTitle))
+    }
+
+    @Test @Config(sdk = [28]) fun joinNeedsAndroid10() = assertTrue(!draw("4f-android9", State(build = new)).shown(R.id.join))
+
+    @Test fun joinAsksForTheNameOnceAndSaysWhenItFails() {
+        org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication().packageManager).setSystemFeature(android.content.pm.PackageManager.FEATURE_COMPANION_DEVICE_SETUP, false)
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val m = androidx.lifecycle.ViewModelProvider(a)[MainModel::class.java]
+        m.skipSetup()
+        a.findViewById<View>(R.id.join).performClick()
+        val d = org.robolectric.shadows.ShadowDialog.getLatestDialog() as android.app.Dialog
+        val ok = d.findViewById<View>(android.R.id.button1)
+        fun field(id: Int): android.widget.EditText = arrayListOf<View>().also { d.window!!.decorView.findViewsWithText(it, a.getString(id), View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION) }.first() as android.widget.EditText
+        ok.performClick()
+        assertTrue(d.isShowing && m.wifiName.isEmpty())
+        field(R.string.wifi_name).setText(" Audi_Test "); field(R.string.wifi_password).setText("short")
+        ok.performClick()
+        assertTrue(d.isShowing)
+        field(R.string.wifi_password).setText("longenough")
+        val cm = a.getSystemService(android.net.ConnectivityManager::class.java)
+        ok.performClick()
+        assertTrue(!d.isShowing)
+        assertEquals("Audi_Test" to "longenough", m.wifiName to m.wifiPassword)
+        fun asked(): android.net.ConnectivityManager.NetworkCallback {
+            for (i in 1..500) { org.robolectric.Shadows.shadowOf(cm).networkCallbacks.firstOrNull()?.let { return it }; Thread.sleep(10) }
+            throw AssertionError("Android was not asked")
+        }
+        asked().onUnavailable()
+        settle(m)
+        assertTrue(a.text(R.id.homeText), a.text(R.id.homeText).startsWith("Could not join"))
+        assertTrue(org.robolectric.Shadows.shadowOf(cm).networkCallbacks.isEmpty())
+        // Never found a car on it: asked again. After the car was there: not any more.
+        a.findViewById<View>(R.id.join).performClick()
+        val second = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        assertTrue(second !== d && second.isShowing)
+        second.dismiss()
+        m.carsWifi()
+        a.findViewById<View>(R.id.join).performClick()
+        asked().onUnavailable()
+        settle(m)
+        assertTrue(org.robolectric.shadows.ShadowDialog.getLatestDialog() === second)
+        // Another Wi-Fi, joined but without a car, such as the one at home: let go of and forgotten.
+        m.keepWifi("Home", "longenough")
+        assertTrue(!m.wifiIsCars)
+        m.joinCar()
+        asked().onAvailable(org.robolectric.shadows.ShadowNetwork.newInstance(9))
+        settle(m)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertTrue(m.wifiName.isEmpty() && org.robolectric.Shadows.shadowOf(cm).networkCallbacks.isEmpty())
+        val third = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        assertTrue("not asked again by itself", third !== second && third.isShowing && m.state.value!!.wrongWifi == null)
+    }
+
+    /** The car goes away and comes back while the app is open: Home follows, without a tap. */
+    @Test fun homeFollowsTheCarByItself() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val m = androidx.lifecycle.ViewModelProvider(a)[MainModel::class.java]
+        m.watch(false)
+        m.skipSetup()
+        var wifi = true; var there = true; var known = true; var logins = 0
+        val car = Place("10.0.0.1") { null }
+        m.eyes = MainModel.Eyes({ car.takeIf { wifi && there } }, { wifi && there }, { wifi }, { logins++; if (known) old else throw org.mib2companion.core.KeyRefused(Exception()) })
+        fun look(): String { m.glance(); org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); return a.text(R.id.homeTitle) }
+        assertEquals("Connected to your car", look())
+        assertEquals(old.version, a.text(R.id.factCar))
+        assertEquals("Connected to your car", look())
+        assertEquals("logged in for every look", 1, logins)
+        wifi = false
+        assertEquals("You are not on Wi-Fi", look())
+        assertTrue(a.shown(R.id.join) && a.text(R.id.main) == "Open Wi-Fi settings")
+        wifi = true; there = false // the unit is still starting
+        assertEquals("Not connected", look())
+        there = true
+        assertEquals("Connected to your car", look())
+        there = false
+        assertEquals("Not connected", look())
+        there = true; known = false
+        assertEquals("The car does not know this phone", look())
+        look()
+        assertEquals("a refused key is not tried again and again", 3, logins)
+        // Nothing is taken from under the owner's hands.
+        m.state.value!!.let { m.show(Screen.SETUP); known = true }
+        look()
+        assertTrue(a.shown(R.id.setupCard) && logins == 3)
+    }
+
+    /** Joined by the app, lost, and back: Android does not rejoin a Wi-Fi without internet, so the app does. */
+    @Test fun theAppJoinsTheCarsWifiAgain() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val m = androidx.lifecycle.ViewModelProvider(a)[MainModel::class.java]
+        m.watch(false)
+        m.skipSetup()
+        m.keepWifi("Audi_Test", "longenough")
+        m.carsWifi()
+        val cm = a.getSystemService(android.net.ConnectivityManager::class.java)
+        var there = true
+        m.eyes = MainModel.Eyes({ Place("10.0.0.1") { null }.takeIf { there } }, { there }, { there }, { old })
+        val net = org.robolectric.shadows.ShadowNetwork.newInstance(7)
+        fun idle() = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        fun asked(): android.net.ConnectivityManager.NetworkCallback {
+            for (i in 1..500) { org.robolectric.Shadows.shadowOf(cm).networkCallbacks.firstOrNull()?.let { return it }; Thread.sleep(10) }
+            throw AssertionError("Android was not asked")
+        }
+        fun look(during: () -> Unit = {}): String { val t = Thread(m::glance).apply { start() }; during(); t.join(5_000); assertTrue("still waiting", !t.isAlive); idle(); return a.text(R.id.homeTitle) }
+        fun lose(cb: android.net.ConnectivityManager.NetworkCallback) { there = false; cb.onLost(net); assertEquals("The car's Wi-Fi is gone", look()) }
+
+        m.joinCar()
+        val first = asked().also { it.onAvailable(net) }
+        settle(m) // the stand-in place has no car to log in to; the look after it does
+        assertEquals("Connected to your car", look())
+        lose(first)
+        val back = { for (i in 1..500) { if (org.robolectric.Shadows.shadowOf(cm).networkCallbacks.any { it !== first }) break; Thread.sleep(10) }; there = true; asked().onAvailable(net) }
+        assertEquals("Connected to your car", look(back))
+
+        // Refused in Android's window: not asked again.
+        val second = asked()
+        lose(second)
+        look { for (i in 1..500) { if (org.robolectric.Shadows.shadowOf(cm).networkCallbacks.any { it !== second }) break; Thread.sleep(10) }; asked().onUnavailable() }
+        look()
+        assertTrue(org.robolectric.Shadows.shadowOf(cm).networkCallbacks.isEmpty())
+        assertTrue(a.text(R.id.homeTitle) != "The car's Wi-Fi is gone")
+    }
+
+    private fun dialog() = org.robolectric.shadows.ShadowDialog.getLatestDialog() as android.app.Dialog
+    private fun android.app.Dialog.has(text: String) = arrayListOf<View>().also { window!!.decorView.findViewsWithText(it, text, View.FIND_VIEWS_WITH_TEXT) }.isNotEmpty()
+
+    /** Android's list gives the name; without Location or without a list it is typed. */
+    @Test fun theNameComesFromAndroidsList() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        org.robolectric.Shadows.shadowOf(app.packageManager).setSystemFeature(android.content.pm.PackageManager.FEATURE_COMPANION_DEVICE_SETUP, true)
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        androidx.lifecycle.ViewModelProvider(a)[MainModel::class.java].skipSetup()
+        val place = org.robolectric.Shadows.shadowOf(a.getSystemService(android.location.LocationManager::class.java))
+        place.setLocationEnabled(false)
+        a.findViewById<View>(R.id.join).performClick()
+        assertTrue(dialog().has("Location switched on"))
+        dialog().dismiss()
+
+        place.setLocationEnabled(true)
+        a.findViewById<View>(R.id.join).performClick()
+        val list = org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowCompanionDeviceManager>(a.getSystemService(android.companion.CompanionDeviceManager::class.java))
+        assertTrue(list.lastAssociationRequest != null)
+        list.lastAssociationCallback.onFailure("none")
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertTrue(dialog().isShowing && dialog().has("hotspot"))
+
+        @Suppress("DEPRECATION") val seen = org.robolectric.shadow.api.Shadow.newInstanceOf(android.net.wifi.ScanResult::class.java).apply { SSID = "Audi_Test" }
+        assertEquals("Audi_Test", WifiPick.name(android.content.Intent().putExtra("android.companion.extra.DEVICE", seen)))
+        assertEquals("", WifiPick.name(null))
+    }
+
     @Test fun run() {
         val s = State(Screen.RUN, busy = true, task = Task.INSTALL)
         assertEquals("67%", draw("a-copy", s.copy(step = ClusterMap.Step.COPY, progress = 146 to 217, output = "x")).text(R.id.ringText))

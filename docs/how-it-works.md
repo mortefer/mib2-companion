@@ -36,7 +36,8 @@ car now lacks the same commands as a real unit (`testcar/Dockerfile`). Links to
    **From another device**: run the copied command in an SSH session that
    already works. It answers `KEY_ADDED`.
 3. Pick the build zip while there is internet; the app keeps a copy.
-4. Join the car's Wi-Fi, **Find car**, **Install** / **Update**, ignition on.
+4. **Connect to the car's Wi-Fi** (or join it in the phone's settings and tap
+   **Find car**), then **Install** / **Update**, ignition on.
 5. Hold the power button for 10 seconds.
 
 The car needs no SD card for this. A zip made with the owner's own
@@ -107,6 +108,18 @@ card nor ClusterMap in the car. The picture is in the unit's `/tmp` until it is 
   not be Android's main network. With Android's "stay connected without
   internet?" left unanswered, mobile data stays the main one and the app still
   reaches the car (Pixel, 2026-12-26); after "Yes" the phone has no internet.
+- **Connect to the car's Wi-Fi** (`CarWifi.kt`, Android 10+) asks Android for that
+  one Wi-Fi, for this app only (`WifiNetworkSpecifier`); no permission the owner
+  has to grant. The name comes from Android's own list (`WifiPick.kt`, the
+  companion device picker), because an own scan needs the location permission;
+  Location must be on. Without a list the name is typed. Apps cannot read saved
+  passwords, so it is typed once.
+- That Wi-Fi is remembered only once the car was found on it. The first version
+  kept what was typed, joined the Wi-Fi at home for good and looked only there.
+- While the app is open it looks for the car every 5 seconds (`MainModel.glance`),
+  by its greeting, with a login only when the car is back. Android does not
+  rejoin a Wi-Fi without internet, so the app asks again for one it joined
+  itself, for about five minutes. Tested with an imitated Wi-Fi only.
 - `SSH in the car` in the app links to the MIB2 Toolbox and its SSH-Login page.
 - The installer runs on its own in the car, as `sh -c '...' &`. With
   `( ... ) &` the unit's shell keeps the connection open until the end.

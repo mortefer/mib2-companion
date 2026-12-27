@@ -43,6 +43,7 @@
             <com.google.android.material.button.MaterialButton
             android:id="@+id/main"
             style="@style/MainButton" />
+            <com.google.android.material.button.MaterialButton android:id="@+id/join" style="@style/SideButton" android:text="@string/join" android:visibility="gone" />
             <LinearLayout android:id="@+id/carRow" android:layout_width="match_parent" android:layout_height="wrap_content" android:baselineAligned="false" android:orientation="horizontal">
                 <com.google.android.material.button.MaterialButton
             android:id="@+id/logs"

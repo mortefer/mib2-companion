@@ -26,6 +26,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class Screen { SETUP, CARD_GUIDE, DEVICE_GUIDE, SSH_GUIDE, HOME, SHOT, RUN }
 
@@ -52,6 +53,12 @@ data class State(
     /** Where Back leads from a guide. */
     val from: Screen = Screen.HOME,
     val busy: Boolean = false,
+    /** Waiting for Android's own window about the car's Wi-Fi. */
+    val joining: Boolean = false,
+    /** The car's Wi-Fi is lost, and the app is joining it again by itself. */
+    val returning: Boolean = false,
+    /** The Wi-Fi the owner chose had no car on it: the list opens again. */
+    val wrongWifi: String? = null,
     val host: String = "",
     val car: ClusterMap.Info? = null,
     val trouble: Trouble? = null,
@@ -89,6 +96,19 @@ class MainModel(app: Application) : AndroidViewModel(app) {
         get() = prefs.getString("address", "")!!
         set(v) { prefs.edit().putString("address", v).apply(); place = null; set { copy(car = null, trouble = null, note = null) } }
 
+    private val carWifi by lazy { CarWifi(app) }
+
+    /** Name and password of the car's Wi-Fi, as typed by the owner; they stay on this phone. */
+    val wifiName: String get() = prefs.getString("wifiName", "")!!
+    val wifiPassword: String get() = prefs.getString("wifiPassword", "")!!
+    /** The car was found on it: only then it is joined again without asking which one. */
+    val wifiIsCars: Boolean get() = prefs.getBoolean("wifiIsCars", false)
+    internal fun carsWifi() = prefs.edit().putBoolean("wifiIsCars", true).apply()
+    fun keepWifi(name: String, password: String) {
+        val same = wifiIsCars && name == wifiName && password == wifiPassword
+        prefs.edit().putString("wifiName", name).putString("wifiPassword", password).putBoolean("wifiIsCars", same).apply()
+    }
+
     private fun str(@StringRes id: Int) = getApplication<Application>().getString(id)
 
     private fun set(change: State.() -> State) {
@@ -117,7 +137,8 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     /** Runs [job]; a problem becomes the screen's note, and [failed] what the state then says. */
     private fun work(start: State.() -> State, failed: State.() -> State = { this }, job: () -> Unit) {
         if (now.busy) return
-        set { start().copy(busy = true, note = null) }
+        carWifi.stopWaiting()
+        set { start().copy(busy = true, returning = false, note = null) }
         worker.execute {
             val problem = try {
                 job()
@@ -133,7 +154,7 @@ class MainModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 "Something went wrong: $e"
             }
-            set { (if (problem == null) this else copy(note = problem).failed()).copy(busy = false, progress = null) }
+            set { (if (problem == null) this else copy(note = problem).failed()).copy(busy = false, joining = false, progress = null) }
         }
     }
 
@@ -146,6 +167,7 @@ class MainModel(app: Application) : AndroidViewModel(app) {
 
     private fun connect(): Car {
         val p = place ?: throw NotHere(false)
+        if (carWifi.again { !watching } != CarWifi.Answer.ON) throw Problem(str(R.string.join_lost))
         return Car.connect(p.host, key.privatePem, open = p::socket)
     }
 
@@ -156,7 +178,7 @@ class MainModel(app: Application) : AndroidViewModel(app) {
         val end = System.nanoTime() + waitMs * 1_000_000
         var p: Place? = null
         while (p == null) p = try {
-            Finder(getApplication()).find(address)
+            finder().find(address)
         } catch (e: NotHere) {
             if (System.nanoTime() > end) throw e
             Thread.sleep(1_000)
@@ -173,7 +195,110 @@ class MainModel(app: Application) : AndroidViewModel(app) {
         set { copy(car = i, trouble = null) }
     }
 
+    /** The three questions of [glance]; a test answers them itself. */
+    internal class Eyes(val near: () -> Place?, val answers: (Place) -> Boolean, val onWifi: () -> Boolean, val info: () -> ClusterMap.Info)
+
+    private fun finder() = Finder(getApplication()) { carWifi.network }
+    internal var eyes = Eyes({ finder().near(address) }, { p -> Car.answers(p.host, open = p::socket) }, { finder().onWifi }, { map().info() })
+
+    private val looking = AtomicBoolean()
+    /** The app is on screen, with no window of Android over it. */
+    @Volatile private var watching = false
+    private var tries = 0
+
+    private val again = object : Runnable {
+        override fun run() {
+            if (!now.busy && looking.compareAndSet(false, true)) worker.execute { try { glance() } finally { looking.set(false) } }
+            main.postDelayed(this, GLANCE_MS)
+        }
+    }
+
+    /** While the app is on screen: notices by itself that the car is gone, or back. */
+    fun watch(on: Boolean) {
+        watching = on
+        main.removeCallbacks(again)
+        if (on) main.postDelayed(again, 1_000)
+    }
+
+    /**
+     * One quiet look; the screen changes only with the answer. A car that does
+     * not know this phone is left alone, and so are the set-up screens.
+     */
+    internal fun glance() {
+        val s = now
+        if (s.busy || s.trouble == Trouble.REFUSED || s.screen !in listOf(Screen.HOME, Screen.SHOT, Screen.RUN)) return
+        fun tell(change: State.() -> State) = set { if (busy) this else change() } // the owner was quicker
+        val p = place
+        if (s.car != null) {
+            if (p != null && (eyes.answers(p) || eyes.answers(p))) return
+            place = null
+            tries = 0
+            val back = carWifi.joined && carWifi.network == null
+            val why = if (back || eyes.onWifi()) null else Trouble.NO_WIFI
+            tell { copy(car = null, trouble = why, returning = back, note = if (screen == Screen.HOME) null else note) }
+            return
+        }
+        if (s.returning && carWifi.joined && carWifi.network == null) {
+            val a = carWifi.again { !watching }
+            if (now.busy) return
+            // Refused by the owner, or five minutes without the car: no more asking.
+            if (a == CarWifi.Answer.REFUSED || a == CarWifi.Answer.NOT_THERE && ++tries >= MAX_TRIES) leaveCar()
+            if (a != CarWifi.Answer.ON) return
+        }
+        if (s.trouble == Trouble.NO_WIFI && eyes.onWifi()) tell { copy(trouble = null) }
+        else if ((s.trouble == null && s.note == null && !s.returning || s.trouble == Trouble.OTHER_WIFI) && !eyes.onWifi()) tell { copy(trouble = Trouble.NO_WIFI) }
+        place = eyes.near() ?: return
+        try {
+            val i = eyes.info()
+            setupDone()
+            tell { copy(car = i, trouble = null, returning = false, host = place?.host.orEmpty(), note = if (screen == Screen.HOME) null else note) }
+        } catch (_: KeyRefused) {
+            place = null
+            tell { copy(trouble = Trouble.REFUSED, returning = false) }
+        } catch (_: Exception) {
+            place = null // still starting; the next look tells
+        }
+    }
+
     fun findCar(waitMs: Long = 0) = work({ copy(screen = Screen.HOME, car = null, trouble = null) }) { find(waitMs) }
+
+    /** The other way in: no trip to the Wi-Fi settings, Android asks right here. */
+    fun joinCar() = work({ copy(screen = Screen.HOME, car = null, trouble = null, joining = true) }) {
+        place = null
+        val on = try { carWifi.join(wifiName, wifiPassword) } catch (e: IllegalArgumentException) { false } // characters Android does not take
+        if (!on) throw Problem(str(R.string.join_failed))
+        set { copy(joining = false) }
+        try {
+            find(waitMs = if (wifiIsCars) 10_000 else 4_000)
+        } catch (e: KeyRefused) {
+            carsWifi() // the car all the same
+            throw e
+        } catch (e: NotHere) {
+            wrongWifi()
+            throw e
+        } catch (e: NotTheCar) {
+            wrongWifi()
+            throw e
+        }
+        carsWifi()
+    }
+
+    /** Joined, but no car there, such as the Wi-Fi at home: let go of it, or the app would look only there, and ask again. */
+    private fun wrongWifi() {
+        if (wifiIsCars) return // the unit is still starting
+        val name = wifiName
+        leaveCar()
+        keepWifi("", "")
+        set { copy(wrongWifi = name) }
+    }
+
+    fun wrongWifiSeen() = set { copy(wrongWifi = null) }
+
+    /** Before the Wi-Fi settings: there the owner chooses, as always. */
+    fun leaveCar() { carWifi.stopWaiting(); carWifi.release(); set { copy(returning = false) } }
+
+    /** On the worker: a join may still be waiting, and the screen must not. */
+    override fun onCleared() { watch(false); worker.execute(::leaveCar) }
 
     /** Set when the owner goes to the Wi-Fi settings from here: look for the car on the way back. */
     var lookOnReturn = false
@@ -296,6 +421,8 @@ class MainModel(app: Application) : AndroidViewModel(app) {
         setupDone()
         throw Said(R.string.command_copied)
     }
+
+    private companion object { const val GLANCE_MS = 5_000L; const val MAX_TRIES = 15 }
 
     /** Ends a job with a note for the screen, good or bad. */
     private fun Said(@StringRes id: Int) = Problem(str(id))

@@ -1,11 +1,13 @@
 package org.mib2companion.app
 
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -15,15 +17,18 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.IntentCompat
+import androidx.core.location.LocationManagerCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
@@ -38,6 +43,9 @@ class MainActivity : ComponentActivity() {
     private val pickBuild = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(model::openBuild) }
     private val pickCard = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let(model::writeCard) }
     private val pickZip = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { it?.let(model::saveZip) }
+    private val pickWifi = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        if (it.resultCode == RESULT_OK) askWifi(WifiPick.name(it.data))
+    }
     private val pickPlace = registerForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { to ->
         val s = model.state.value!!
         ui.runMain.isEnabled = true
@@ -60,6 +68,7 @@ class MainActivity : ComponentActivity() {
         ui.noSsh.setOnClickListener { model.show(Screen.SSH_GUIDE) }
         ui.homeSsh.setOnClickListener { model.show(Screen.SSH_GUIDE) }
         ui.lookAgain.setOnClickListener { model.findCar() }
+        ui.join.setOnClickListener { if (model.wifiIsCars) model.joinCar() else chooseWifi() }
         ui.toolboxGet.setOnClickListener { open("https://github.com/jilleb/mib2-toolbox") }
         ui.toolboxSsh.setOnClickListener { open("https://github.com/jilleb/mib2-toolbox/wiki/SSH-Login") }
         ui.skip.setOnClickListener { model.skipSetup() }
@@ -97,12 +106,19 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (model.lookOnReturn) { model.lookOnReturn = false; model.findCar(waitMs = 10_000) }
+        model.watch(true)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        model.watch(false)
     }
 
     /** From a screenshot back to the choice: the other screen is often next. */
     private fun leaveRun() = model.show(if (model.state.value!!.task.picture) Screen.SHOT else Screen.HOME)
 
     private fun wifiSettings() {
+        model.leaveCar()
         model.lookOnReturn = true
         startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
     }
@@ -131,8 +147,9 @@ class MainActivity : ComponentActivity() {
     private fun chooseBuild() = pickBuild.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
 
     private fun menu() = PopupMenu(this, ui.more).apply {
-        val items = listOf<Pair<Int, () -> Unit>>(
+        val items = listOfNotNull<Pair<Int, () -> Unit>>(
             R.string.menu_build to ::chooseBuild,
+            (R.string.menu_wifi to ::chooseWifi).takeIf { canJoin },
             R.string.menu_address to ::askAddress,
             R.string.menu_setup to { model.show(Screen.SETUP) },
             R.string.menu_uninstall to { ask(getString(R.string.uninstall_question), R.string.uninstall_warning, R.string.uninstall, model::uninstall) },
@@ -162,12 +179,60 @@ class MainActivity : ComponentActivity() {
             .setNegativeButton(R.string.cancel, null).show()
     }
 
+    private val canJoin = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+
+    /** From Android's list; typing the name is what remains when there is no list. */
+    private fun chooseWifi() {
+        if (!WifiPick.offered(this)) return askWifi()
+        if (!LocationManagerCompat.isLocationEnabled(getSystemService(LocationManager::class.java))) {
+            MaterialAlertDialogBuilder(this).setTitle(R.string.menu_wifi).setMessage(R.string.location_text)
+                .setPositiveButton(R.string.location_settings) { _, _ -> startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+                .setNegativeButton(R.string.type_name) { _, _ -> askWifi() }.show()
+            return
+        }
+        WifiPick.start(this, { pickWifi.launch(IntentSenderRequest.Builder(it).build()) }) {
+            Toast.makeText(this, R.string.no_list, Toast.LENGTH_LONG).show()
+            askWifi()
+        }
+    }
+
+    /** As the car shows them: readable, because they are copied from its screen. [chosen]: the name from the list. */
+    private fun askWifi(chosen: String = "") {
+        val known = model.wifiName
+        fun field(hintText: Int, value: String) = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            hint = getString(hintText)
+            contentDescription = getString(hintText)
+            setText(value)
+        }
+        val name = field(R.string.wifi_name, chosen.ifEmpty { known })
+        val password = field(R.string.wifi_password, if (chosen.isEmpty() || chosen == known) model.wifiPassword else "")
+        val side = (24 * resources.displayMetrics.density).toInt()
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(side, 0, side, 0); addView(name); addView(password) }
+        val d = MaterialAlertDialogBuilder(this).setTitle(R.string.menu_wifi).setMessage(R.string.wifi_text).setView(box)
+            .setPositiveButton(R.string.connect, null).setNegativeButton(R.string.cancel, null).show()
+        if (chosen.isNotEmpty()) password.requestFocus()
+        // Its own listener, so that a wrong entry leaves the window open.
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val n = name.text.toString().trim(); val p = password.text.toString().trim()
+            name.error = if (n.isEmpty()) getString(R.string.wifi_name_empty) else null
+            password.error = if (p.isNotEmpty() && p.length !in 8..63) getString(R.string.wifi_password_short) else null
+            if (name.error == null && password.error == null) { model.keepWifi(n, p); d.dismiss(); model.joinCar() }
+        }
+    }
+
     private fun ask(title: String, text: Int, yes: Int, then: () -> Unit) {
         MaterialAlertDialogBuilder(this).setTitle(title).setMessage(text)
             .setPositiveButton(yes) { _, _ -> then() }.setNegativeButton(R.string.cancel, null).show()
     }
 
     private fun render(s: State) {
+        if (s.wrongWifi != null && !s.busy) {
+            model.wrongWifiSeen()
+            Toast.makeText(this, getString(R.string.no_car_on, s.wrongWifi), Toast.LENGTH_LONG).show()
+            chooseWifi()
+            return
+        }
         val screens = mapOf(Screen.HOME to ui.home, Screen.SETUP to ui.setup, Screen.CARD_GUIDE to ui.cardGuide, Screen.DEVICE_GUIDE to ui.deviceGuide, Screen.SSH_GUIDE to ui.sshGuide, Screen.SHOT to ui.shotPage, Screen.RUN to ui.run)
         screens.forEach { (k, v) ->
             if (k == s.screen && !v.isVisible) v.scrollTo(0, 0)
@@ -191,7 +256,9 @@ class MainActivity : ComponentActivity() {
         val same = car != null && s.build != null && s.build == car.version
         val title: Int; val text: Int; val button: Int; val act: () -> Unit
         when {
+            s.joining -> { title = R.string.home_joining; text = R.string.home_joining_text; button = R.string.find_car; act = {} }
             s.busy -> { title = R.string.home_looking; text = R.string.home_looking_text; button = R.string.find_car; act = {} }
+            s.returning -> { title = R.string.home_returning; text = R.string.home_returning_text; button = R.string.wifi_settings; act = ::wifiSettings }
             s.trouble != null -> {
                 title = s.trouble.title; text = s.trouble.text
                 if (s.trouble == Trouble.REFUSED) { button = R.string.let_in; act = { model.show(Screen.SETUP) } }
@@ -207,7 +274,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         ui.homeTitle.setText(title)
-        ui.homeText.text = s.note.takeIf { s.trouble == null && !s.busy } ?: getString(text)
+        ui.homeText.text = s.note.takeIf { s.trouble == null && !s.busy } ?: if (s.joining) getString(text, model.wifiName) else getString(text)
         ui.main.setText(button)
         ui.main.setOnClickListener { act() }
         ui.factCar.text = when {
@@ -223,6 +290,7 @@ class MainActivity : ComponentActivity() {
         ui.shot.isVisible = !lost
         ui.lostRow.isVisible = lost
         ui.homeSsh.isVisible = s.trouble == Trouble.OTHER_WIFI
+        ui.join.isVisible = canJoin && !s.busy && car == null && s.trouble != Trouble.REFUSED
         for (b in listOf(ui.logs, ui.status, ui.shot)) b.isEnabled = !s.busy && car != null
     }
 

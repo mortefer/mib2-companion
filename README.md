@@ -41,11 +41,19 @@ it on your own car only.
 2. **Once per phone:** let the phone into the car. Either with a separate, empty
    SD card that the app prepares, or from a device that already gets in over SSH.
 3. While you have internet, tap **On this phone** and choose the build zip.
-4. In the car, ignition on: join the car's Wi-Fi, tap **Find car**, then
-   **Install** or **Update**.
+4. In the car, ignition on: tap **Connect to the car's Wi-Fi**, choose it from
+   the list and enter its password. Then **Install** or **Update**.
 5. When it says **Installed**, hold the car's power button for 10 seconds.
 
-**Keep your mobile data:** the car's Wi-Fi has no internet, so Android may ask
+**Connect to the car's Wi-Fi** (from app 0.7.6, Android 10 or later) connects
+only this app, so the rest of the phone should keep its mobile data. The list
+is Android's own and needs Location switched on; the app does not get your
+location. Once the car was found, one tap is enough. While the app is open, it
+tries to connect again after the car's unit restarts (not tried in a car yet).
+To choose another Wi-Fi: ⋮ > **Car's Wi-Fi**.
+
+**Or as before:** join the car's Wi-Fi in the phone's settings. The app finds the
+car by itself, or tap **Find car**. That Wi-Fi has no internet, so Android may ask
 whether to stay connected. Leave that question unanswered. The app then talks to
 the car over Wi-Fi, and everything else on the phone keeps using mobile data. If
 you answer **Yes**, the phone uses the car's Wi-Fi for everything and is without
@@ -93,7 +101,8 @@ one shows no phone map there.
 ## Privacy
 
 The app talks to the car only. The phone's key is made on the phone and stays
-there; the car gets the public half.
+there; the car gets the public half. The name and password of the car's Wi-Fi
+stay on the phone too.
 
 ## For developers
 
