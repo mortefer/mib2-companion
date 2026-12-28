@@ -11,10 +11,11 @@ ssh-keygen -q -t rsa -b 2048 -m PEM -N '' -f "$T/key"; ssh-keygen -q -t rsa -b 2
 python3 - "$T" <<'P'
 import struct, sys, zlib, random
 def png(path, w, h, seed):  # noise, so that a cut file shows
-    r = random.Random(seed); raw = b"".join(b"\0" + bytes(r.randrange(256) for _ in range(w * 3)) for _ in range(h))
+    r = random.Random(seed); raw = b"".join(b"\0" + r.randbytes(w * 3) for _ in range(h))
     c = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
     open(path, "wb").write(b"\x89PNG\r\n\x1a\n" + c(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + c(b"IDAT", zlib.compress(raw)) + c(b"IEND", b""))
 for n, s in (("window16", 1), ("window33", 2), ("window3", 3)): png(f"{sys.argv[1]}/{n}.png", 160, 96, s)
+png(f"{sys.argv[1]}/cluster.png", 1440, 542, 4)
 P
 mkdir "$T/card"; unzip -q "$ZIP" -d "$T/card"
 docker build -q --platform linux/amd64 -t testcar:1 "$HERE" >/dev/null

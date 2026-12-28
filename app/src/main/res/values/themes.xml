@@ -53,6 +53,17 @@
         <item name="backgroundTint">@color/panel</item>
         <item name="android:textColor">@color/side_button_text</item>
     </style>
+    <style name="Chip" parent="SideButton">
+        <item name="android:layout_marginTop">0dp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:paddingStart">8dp</item>
+        <item name="android:paddingEnd">8dp</item>
+        <item name="android:textSize">15sp</item>
+        <item name="cornerRadius">24dp</item>
+        <item name="android:checkable">false</item>
+        <item name="backgroundTint">@color/chip</item>
+    </style>
     <style name="Fact">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>

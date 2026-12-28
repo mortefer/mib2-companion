@@ -7,8 +7,8 @@ buy support or a guarantee.
 
 An Android app that installs [MIB Cluster Map](https://github.com/MacsInSpace/mib-cluster-map)
 on an Audi/VW MIB2 High unit over the car's own Wi-Fi. No SD card, no laptop.
-It also shows the status, fetches the logs, takes screenshots of the
-car's screens and uninstalls.
+It also changes ClusterMap's settings from the phone, restarts the unit, shows
+the status, fetches the logs, takes screenshots of the car's screens and uninstalls.
 
 **Early version, at your own risk.** It changes files on your car's unit. Use
 it on your own car only.
@@ -43,7 +43,8 @@ it on your own car only.
 3. While you have internet, tap **On this phone** and choose the build zip.
 4. In the car, ignition on: tap **Connect to the car's Wi-Fi**, choose it from
    the list and enter its password. Then **Install** or **Update**.
-5. When it says **Installed**, hold the car's power button for 10 seconds.
+5. When it says **Installed**, park and tap **Restart the car's unit**, or hold the
+   car's power button for 10 seconds.
 
 **Connect to the car's Wi-Fi** (from app 0.7.6, Android 10 or later) connects
 only this app, so the rest of the phone should keep its mobile data. The list
@@ -59,6 +60,23 @@ the car over Wi-Fi, and everything else on the phone keeps using mobile data. If
 you answer **Yes**, the phone uses the car's Wi-Fi for everything and is without
 internet until you leave it. Tried on a Pixel; other phones may differ.
 
+**Cockpit settings** (from app 0.8) is ClusterMap's green menu on the phone, read
+from the car: switch things on and off, and place and size the tiles with
+wheels instead of the MMI knob. It needs no SD card.
+
+- The button appears once the app is connected to the car and the **same build**
+  is in the car and on the phone (**On this phone**). Otherwise a line says what is missing.
+- After an install from an SD card, the app first brings the menu's files to the
+  car, once. It installs nothing then.
+- To see changes live, connect the phone with a cable.
+- The app shows what that build offers. ClusterMap v1.2.24 has no tiles to place
+  yet, so there is no **Place and size** with it.
+
+**Restart the car's unit** (from app 0.8) appears when a change needs it. Only use
+it while parked. If the screen stays dark for more than two minutes, press MENU,
+the knob and the upper right soft key together (tried in an A6 C7.5), or hold
+the power button for 10 seconds.
+
 **Screenshot** (from app 0.7) saves a picture in the phone's gallery. It needs no SD card.
 
 - **Centre screen:** the car's own screens. **Android Auto there cannot be taken
@@ -68,7 +86,8 @@ internet until you leave it. Tried on a Pixel; other phones may differ.
   a screenshot link.
 - **Cluster map:** the map in the cluster, without the dials. Connect the phone
   with a cable for it: wireless Android Auto needs the Wi-Fi that the app uses
-  for the car. In some cars it cannot work; the app says so then.
+  for the car. In some cars, such as an RS3, it also needs a ClusterMap build that
+  hands the picture over; no release has that yet, and it was not tried in a car.
 
 Update the app over the old one. If you remove it first, its key is gone and
 you have to let the phone in again.
@@ -82,6 +101,9 @@ you have to let the phone in again.
 | Let the phone in with a card made by the app | works, app 0.6: the update started by itself | |
 | Install, restart | works, app 0.4 (over an earlier version, see below) | works (over an earlier version, see below) |
 | Status, Get logs | work, app 0.6 | |
+| Cockpit settings, switches | work, app 0.8 | |
+| Cockpit settings, place and size | not yet, only against a stand-in car | |
+| Restart the car's unit | works, app 0.8 | |
 | Screenshot, cluster map | works, app 0.7 (Android Auto by cable) | |
 | Screenshot, centre screen | works, app 0.7 (the car's own screens) | |
 | Uninstall | not yet, only against a stand-in car | works |

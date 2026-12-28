@@ -78,7 +78,7 @@ class CarTest {
     @Test fun wholeRound() {
         val before = map.info()
         assertEquals("MHI2_ER_AU57x_K3663_1", before.train)
-        assertTrue(!before.installed && !before.kept)
+        assertTrue(!before.installed && !before.kept && !before.menu)
         assertEquals("ro", state())
         assertFailsWith<Problem> { map.status(null) }
 
@@ -98,7 +98,8 @@ class CarTest {
         assertTrue(bad.isEmpty(), bad.toString())
 
         val after = map.info()
-        assertTrue(after.installed && after.kept)
+        assertTrue(after.installed && after.kept && after.menu && after.due)
+        sh("rm ${ClusterMap.DUE}") // as a restart does
         assertEquals(build.version, after.version)
         assertEquals("ro", state())
         assertEquals("", sh("ls /fs; ls /mnt/app/mib2companion | grep -v ClusterMap | grep -v new; ls /mnt/app/mib2companion/new"))
@@ -113,15 +114,120 @@ class CarTest {
         assertTrue(names.all { it.startsWith("run_logs/1/") }, names.toString())
         assertEquals("ro", state())
 
-        // The same build again keeps the settings of the last install.
+        // The same build again keeps the settings of the last install; a zip with settings of its own brings those instead.
         sh("mount -uw /mnt/app; cd /mnt/app/eso/lib/gal_dualscreen; echo CLUSTERMAP_SPEED_BADGE=1 >> gal_dualscreen.card.conf; mount -ur /mnt/app")
         assertTrue(map.install(build))
-        assertEquals("CLUSTERMAP_SPEED_BADGE=1", sh("grep '^CLUSTERMAP_SPEED_BADGE=1' /mnt/app/eso/lib/gal_dualscreen/gal_dualscreen.conf | sed -n 1p"))
+        if (!build.ownSettings) assertEquals("CLUSTERMAP_SPEED_BADGE=1", sh("grep '^CLUSTERMAP_SPEED_BADGE=1' /mnt/app/eso/lib/gal_dualscreen/gal_dualscreen.conf | sed -n 1p"))
+
+        sh("rm ${ClusterMap.DUE}")
+        cockpit()
+
+        // Installed from a card: nothing of the app's is in the car. The same build on the phone brings the menu, and changes nothing else.
+        sh("mount -uw /mnt/app; rm -rf /mnt/app/mib2companion; mount -ur /mnt/app")
+        val settings = "cat /mnt/app/eso/lib/gal_dualscreen/*.conf | cksum"
+        val was = sh(settings)
+        assertTrue(map.info().let { it.installed && !it.menu })
+        assertFailsWith<Problem> { map.bring(null) }
+        sh("mount -uw /mnt/app; cd /mnt/app/eso/lib/gal_dualscreen; cp package_version.txt /tmp/pv; echo v0 > package_version.txt; mount -ur /mnt/app")
+        assertEquals(Cockpit.NOT_OURS, assertFailsWith<Problem> { map.bring(build) }.message)
+        sh("mount -uw /mnt/app; cp /tmp/pv /mnt/app/eso/lib/gal_dualscreen/package_version.txt; mount -ur /mnt/app")
+        map.bring(build)
+        assertTrue(map.info().menu && Cockpit(::connect).look().pages.size > 5)
+        assertEquals(was, sh(settings))
+        assertEquals("same", sh("[ \"`cksum < /mnt/app/mib2companion/ClusterMap/gal_dualscreen.conf`\" = \"`cksum < /mnt/app/eso/lib/gal_dualscreen/gal_dualscreen.card.conf`\" ] && echo same || echo differs"))
+        assertEquals("ro", state())
 
         assertTrue(map.uninstall(null), "uninstall did not report OK")
         map.info().let { assertTrue(!it.installed && it.version == null && !it.kept) }
         assertEquals("ro", state())
         assertEquals("same", sh("cmp_=same; [ \"`cat /unit/smartphone_integrator.json`\" = \"`cat /mnt/system/etc/eso/production/smartphone_integrator.json`\" ] || cmp_=differs; echo \$cmp_"))
+    }
+
+    /** The switches and the placing, with the scripts the install above left in the car. */
+    private fun cockpit() {
+        val c = Cockpit(::connect)
+        fun conf(k: String) = sh("sed -n 's/^$k=//p' /mnt/app/eso/lib/gal_dualscreen/gal_dualscreen.conf")
+        val first = c.look()
+        println(first.pages.map { it.title })
+        // By what it writes, not by its name: the last thing with a place, which has styles too when it is the car data.
+        // None in ClusterMap up to v1.2.24.
+        val t = first.tiles.lastOrNull()
+        assertTrue(!first.due)
+        // Not in the car's file: its own script says that it is on then.
+        assertTrue(conf("CLUSTERMAP_CAR_KEY_POPUP") == "" && first.conf["CLUSTERMAP_CAR_KEY_POPUP"] == "1")
+        // One that counts at once, and one that waits for a restart.
+        first.pages.flatMap { it.items }.filterIsInstance<Item.Pick>().first { it.key == "CLUSTERMAP_CARPLAY" }.let { p ->
+            val (said, now) = c.run(if (p.isOn(first.conf)) p.off!! else p.on.first(), first)
+            assertTrue(now.due && map.info().due, said.toString())
+            sh("rm ${ClusterMap.DUE}")
+            c.run(if (p.isOn(first.conf)) p.on.first() else p.off!!, now)
+            sh("rm ${ClusterMap.DUE}")
+        }
+        val sw = first.pages.flatMap { it.items }.filterIsInstance<Item.Pick>()
+            .first { it.off != null && it.on.isNotEmpty() && if (t != null) it.key == t.key else it.key != "CLUSTERMAP_CARPLAY" }
+        println("switching ${sw.key}, placing ${t?.key}")
+        var l = c.run(sw.off!!, first).second
+        assertTrue(!sw.isOn(l.conf))
+        if (t != null) { assertTrue(!l.shows(t)); assertFailsWith<Problem> { c.place(t, l) } }
+        for (e in sw.on.reversed()) {
+            val (said, now) = c.run(e, l)
+            l = now
+            assertTrue(said.isNotEmpty() && sw.isOn(l.conf) && sw.chosen(l.conf) === e, "${e.label}: $said")
+        }
+        assertEquals("ro", state())
+        first.pages.flatMap { it.items }.filterIsInstance<Item.Dial>().firstOrNull()?.let { d ->
+            l = c.turn(d, d.values.last(), l)
+            assertEquals("${d.values.last()}", l.conf[d.key])
+            assertFailsWith<Problem> { c.turn(d, 999, l) }
+        }
+        assertEquals("ro", state())
+
+        if (t != null) placing(c, t, l)
+        first.pages.flatMap { it.items }.filterIsInstance<Item.Pick>().firstOrNull { p -> first.tiles.any { it.key == p.key } && p.on.size > 1 }?.let { typeNotSet(c, it, c.again(l)) }
+        // Another ClusterMap, from a card: its scripts are not these.
+        sh("mount -uw /mnt/app; echo other > /mnt/app/eso/lib/gal_dualscreen/package_version.txt; mount -ur /mnt/app")
+        assertEquals(Cockpit.NOT_OURS, assertFailsWith<Problem> { c.look() }.message)
+        assertTrue(!map.info().menu)
+        sh("mount -uw /mnt/app; cp /mnt/app/mib2companion/ClusterMap/scripts/package_version.txt /mnt/app/eso/lib/gal_dualscreen/package_version.txt; mount -ur /mnt/app")
+    }
+
+    /** Switched on in the card's settings file only: the type is what the player says it drew, and before that nothing is claimed. */
+    private fun typeNotSet(c: Cockpit, p: Item.Pick, l: Cockpit.Look) {
+        println("type of ${p.key}")
+        val t = l.tiles.first { it.key == p.key }
+        val f = "/mnt/app/eso/lib/gal_dualscreen/gal_dualscreen.conf"
+        c.run(p.on.first(), l)
+        sh("mount -uw /mnt/app; sed '/^${p.key}_STYLE=/d' $f > /tmp/conf; cat /tmp/conf > $f; mount -ur /mnt/app; rm -f ${t.path("where")}")
+        assertEquals(null, c.again(l).let { assertTrue(p.isOn(it.conf)); p.chosen(it.conf) })
+        for ((n, e) in p.on.withIndex()) {
+            sh("echo 800 298 135 113 113 142 ${n + 1} > ${t.path("where")}")
+            assertEquals(e.script, p.chosen(c.again(l).conf)?.script)
+        }
+    }
+
+    private fun placing(c: Cockpit, t: Tile, l: Cockpit.Look) {
+        fun conf(k: String) = sh("sed -n 's/^$k=//p' /mnt/app/eso/lib/gal_dualscreen/gal_dualscreen.conf")
+        assertEquals(Cockpit.NO_MAP, assertFailsWith<Problem> { c.place(t, l) }.message)
+        sh("echo 800 298 135 113 113 142 1 > ${t.path("where")}; echo 5 -1 6 -1 60 > ${t.path("place")}; : > ${t.path("hide")}")
+        c.place(t, l).use { p ->
+            assertEquals(Box(800, 298, 135, 113, 113, 142, 1), p.start)
+            assertEquals("app", sh("cat ${t.path("move")}; cat ${t.path("hide")} 2>/dev/null"))
+            p.show(Gaps(40, -1, 50, -1, 60))
+            assertEquals("40 -1 50 -1 60", sh("cat ${t.path("place")}"))
+            p.cancel()
+            assertEquals(null, p.show(Gaps(1, -1, 1, -1, 60)), "moved after the end")
+            assertEquals("5 -1 6 -1 60", sh("cat ${t.path("place")}; cat ${t.path("move")} 2>/dev/null"))
+        }
+        c.place(t, l).use { it.save(Gaps(-1, 128, 113, -1, 60)) }
+        assertEquals("-1 128 113 -1 60", listOf("LEFT", "RIGHT", "TOP", "BOTTOM", "SIZE").joinToString(" ") { conf("${t.key}_$it") })
+        assertEquals("-1 128 113 -1 60", sh("cat ${t.path("place")}; cat ${t.path("move")} 2>/dev/null"))
+        assertTrue(!l.placed(t) && c.again(l).placed(t))
+        assertEquals("ro", state())
+        // A phone that is gone: the car stops showing samples by itself.
+        c.place(t, l).use { }
+        assertEquals("app", sh("cat ${t.path("move")}"))
+        for (i in 1..60) if (sh("ls ${t.path("move")} 2>/dev/null") != "") Thread.sleep(1_000)
+        assertEquals("", sh("ls ${t.path("move")} 2>/dev/null"))
     }
 
     private val screens = Screens(::connect) { println(it); said += it }
@@ -148,8 +254,64 @@ class CarTest {
         assertTrue("on the phone" in assertFailsWith<Problem> { screens.centre() }.message!!)
         assertTrue(screens.cluster().shows(3))
         fresh("3"); sh("echo 3 > /tmp/dm_video")
-        assertTrue("decoder" in assertFailsWith<Problem> { screens.cluster() }.message!!)
-        assertEquals("", sh("grep -v '^g' /tmp/dm_calls"))
+        assertTrue("newer build" in assertFailsWith<Problem> { screens.cluster() }.message!!)
+        assertEquals("", sh("grep -v '^g' /tmp/dm_calls; ls /tmp/clustermap-shot.* 2>/dev/null"))
+    }
+
+    /** There ClusterMap's player hands over the phone's own picture, some time after it was asked. */
+    @Test fun videoFromTheDecoderComesFromThePlayer() {
+        val video = ByteArray(200_000) { (it * 7 + it / 251).toByte() }
+        fun player(says: String) = sh("sh -c 'while [ ! -f /tmp/clustermap-shot.ask ]; do sleep 0.1; done; rm /tmp/clustermap-shot.ask; sleep 3; cp /tmp/shot_video /tmp/clustermap-shot.h264; echo $says > /tmp/clustermap-shot.ready' < /dev/null > /dev/null 2>&1 &")
+        connect().use { it.run("cat > /tmp/shot_video", video) }
+        fresh("3"); sh("echo 3 > /tmp/dm_video; rm -f /tmp/clustermap-shot.*")
+        player("200000 1920 1080 240 312 1440 455")
+        screens.cluster().sent!!.let {
+            assertTrue(it.h264.contentEquals(video))
+            assertEquals(listOf(1920, 1080), listOf(it.width, it.height))
+            assertEquals(Screens.Part(240, 312, 1440, 455), it.part)
+        }
+        assertEquals("", sh("grep -v '^g' /tmp/dm_calls; ls /tmp/clustermap-shot.* 2>/dev/null"))
+        player("200001 1920 1080 240 312 1440 455")
+        assertTrue("whole" in assertFailsWith<Problem> { screens.cluster() }.message!!)
+    }
+
+    /** Through the unit's own service, never while something runs, nothing left behind, and a unit that stays up is not called restarted. */
+    @Test fun theUnitRestarts() {
+        sh("rm -f /tmp/on_* /tmp/ooc_* /tmp/clustermap_app_*; echo half > /tmp/clustermap_app_install.txt")
+        assertTrue("busy" in assertFailsWith<Problem> { map.restart() }.message!!)
+        sh("rm -f /tmp/clustermap_app_*; mv /dev/ooc /dev/ooc.gone")
+        assertTrue("no way to restart" in assertFailsWith<Problem> { map.restart() }.message!!)
+        sh("mv /dev/ooc.gone /dev/ooc; mkdir -p /net/rcc/dev/shmem; : > /net/rcc/dev/shmem/flash.mib")
+        assertTrue("M.I.B." in assertFailsWith<Problem> { map.restart() }.message!!)
+        sh("rm /net/rcc/dev/shmem/flash.mib")
+        assertEquals("", sh("cat /tmp/ooc_calls 2>/dev/null"))
+        val clean = "ls /etc/ooc.allow.reset 2>/dev/null; touch /mnt/system/x 2>/dev/null && echo writable"
+        assertTrue("did not restart" in assertFailsWith<Problem> { map.restart() }.message!!)
+        assertEquals("", sh(clean))
+        sh(": > /tmp/ooc_restarts")
+        map.restart()
+        Thread.sleep(6_000)
+        assertEquals("hmi-sys-reset\nhmi-sys-reset", sh("cat /tmp/ooc_calls; rm -f /tmp/ooc_*"))
+        assertEquals("", sh(clean))
+        assertEquals("", sh("cat /tmp/on_calls 2>/dev/null")) // never the flashing tool
+    }
+
+    /** The RS3's cluster is wider than the centre screen: the map alone, and it is said that a part is missing. */
+    @Test fun mapWiderThanTheCentreScreen() {
+        fresh("20 102 101 33"); sh(": > /tmp/dm_wide")
+        screens.cluster().let { assertTrue(it.part && it.ownMap && it.shows(33)) }
+        assertEquals("33", sh("cat /tmp/dm_ctx99"))
+        assertEquals("24", centreShows())
+        assertEquals("", sh("ls /tmp/mib2companion.png 2>/dev/null"))
+    }
+
+    /** An RS3 takes its cluster directly, moved to the left: both pictures come, for the app to join. */
+    @Test fun clusterTakenDirectly() {
+        for (display in listOf(4, 1)) {
+            fresh("20 102 101 33"); sh(": > /tmp/dm_wide; echo $display > /tmp/dm_direct")
+            screens.cluster().let { assertTrue(it.part && it.ownMap && it.shows(33) && it.cluster.contentEquals(drawn("cluster"))) }
+            assertEquals("24", centreShows())
+        }
     }
 
     @Test fun centreScreenComesBackWhenSwitchingBackDoesNothing() {

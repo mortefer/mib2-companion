@@ -3,6 +3,8 @@
     <color name="icon_background">#17191C</color>
     <color name="ground">#17191C</color>
     <color name="panel">#23262A</color>
+    <color name="map">#1C3A5E</color>
+    <color name="taken">#33FFFFFF</color>
     <color name="line">#33373C</color>
     <color name="ink">#F3F1EC</color>
     <color name="quiet">#ABAFB5</color>

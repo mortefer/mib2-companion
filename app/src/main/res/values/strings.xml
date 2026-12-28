@@ -44,6 +44,13 @@
     <string name="home_joining_text">Network: %1$s\n\nAndroid may ask first: choose it in Android\'s window. This can take a minute.</string>
     <string name="home_returning">The car\'s Wi-Fi is gone</string>
     <string name="home_returning_text">The app connects again when it is back, as after a restart of the unit. Keep the app open.</string>
+    <string name="restart">Restart the car\'s unit</string>
+    <string name="due">A change waits for a restart of the car\'s unit.</string>
+    <string name="restart_question">Restart the car\'s unit?</string>
+    <string name="restart_warning">The centre screen, the sound and the navigation go off for a minute or two. Only do this while parked. If the screen stays dark after that, press MENU, the knob and the upper right soft key together (Audi), or hold the power button for 10 seconds.</string>
+    <string name="restart_now">Restart</string>
+    <string name="home_restarting">The car\'s unit is restarting</string>
+    <string name="home_restarting_text">It takes a minute or two, and the car\'s Wi-Fi is gone meanwhile. The app finds the car again once the phone is back on that Wi-Fi. Is the screen still dark after two minutes? Press MENU, the knob and the upper right soft key together (Audi), or hold the power button for 10 seconds.</string>
     <string name="join_failed">Could not join the car\'s Wi-Fi. Is it on in the car, and are its name and password right? They are under More, Car\'s Wi-Fi.\n\nThe usual way still works: join it in the phone\'s Wi-Fi settings, then tap Find car.</string>
     <string name="join_lost">The car\'s Wi-Fi is gone.</string>
     <string name="menu_wifi">Car\'s Wi-Fi</string>
@@ -80,6 +87,38 @@
     <string name="logs">Get logs</string>
     <string name="status">Status</string>
 
+    <string name="tune">Cockpit settings</string>
+    <string name="tune_text">The green menu of the ClusterMap in your car, read from the car.\n\nTo see changes live, connect the phone with a cable: a wireless adapter needs the Wi-Fi that this app is using.</string>
+    <string name="tune_needs_map">Cockpit settings come from ClusterMap: install it first.</string>
+    <string name="tune_needs_app">For Cockpit settings, install ClusterMap from this app once.</string>
+    <string name="tune_needs_build">For Cockpit settings, choose the same build here as in the car: %1$s</string>
+    <string name="tune_copying">Bringing the menu to the car, once: file %1$d of %2$d. Nothing is installed.</string>
+    <string name="tune_install">Its part is not loaded in the car yet. Tap Install again on the first screen, then restart the unit.</string>
+    <string name="tune_question">Change this now?</string>
+    <string name="tune_change">Change</string>
+    <string name="place">Place and size</string>
+    <string name="place_off">Place and size: switch it on first</string>
+    <string name="placed">Saved.</string>
+    <string name="place_own">Built-in place and size</string>
+    <string name="place_yours">Your place and size</string>
+    <string name="place_at">%1$s: %2$d px from the left, %3$d px from the top, %4$d px high.</string>
+    <string name="not_set">Not set yet: the car uses its own choice.</string>
+    <string name="place_not_shown">The cockpit is not showing the map right now, so you cannot see it move. Saving works all the same.</string>
+    <string name="set_to">Set</string>
+    <string name="across">Left / right</string>
+    <string name="down">Up / down</string>
+    <string name="size">Size</string>
+    <string name="minus" translatable="false">−</string>
+    <string name="plus" translatable="false">+</string>
+    <string name="less">%1$s, one less</string>
+    <string name="more_of">%1$s, one more</string>
+    <string name="pixels">%1$d px</string>
+    <string name="left_gauge">Left gauge</string>
+    <string name="right_gauge">Right gauge</string>
+    <string name="own_place">Built-in place</string>
+    <string name="place_hint">Swipe a wheel. Drag the picture for a rough move.</string>
+    <string name="preview">The map on the cockpit with the tile</string>
+
     <string name="shot">Screenshot</string>
     <string name="shot_text">Which screen of the car?</string>
     <string name="shot_centre">Centre screen</string>
@@ -89,6 +128,10 @@
     <string name="shot_warning">Wireless Android Auto needs this phone\'s Wi-Fi, and the app is using it for the car.\n\nThen show the map on the cluster. The centre screen shows it for a few seconds while the picture is taken: do this parked.</string>
     <string name="shot_picture">The screenshot</string>
     <string name="shot_own_map">The cluster showed the car\'s own map, not the phone\'s. For the phone\'s map, connect the phone with a cable first.</string>
+    <string name="shot_not_installed">This is the car\'s own map: ClusterMap is not installed in this car. Install it, restart the unit, connect the phone with a cable, and try again.</string>
+    <string name="shot_put_back">This is the car\'s own map. ClusterMap is drawing the phone\'s map, but the car has put its own back on the cluster. Unplug the phone, plug it in again, and try once more.</string>
+    <string name="shot_not_decoded">The picture came from the car, but this phone could not decode it.</string>
+    <string name="shot_part">The right part of the map is missing: this cluster is wider than the centre screen, and the car takes its pictures there.</string>
     <string name="step_shot">Taking the picture</string>
     <string name="done_shot_text">Save it to this phone\'s gallery.</string>
     <string name="save_file">Save to this phone</string>
@@ -124,7 +167,7 @@
     <string name="percent">%1$d%%</string>
     <string name="done_install">Installed</string>
     <string name="done_uninstall">Removed</string>
-    <string name="done_restart">Now hold the power button in the car for 10 seconds to restart it.</string>
+    <string name="done_restart">It counts after a restart of the car\'s unit.</string>
     <string name="done_logs">The logs are here</string>
     <string name="done_logs_text">Save them to this phone\'s Downloads.</string>
     <string name="done_status">Status</string>

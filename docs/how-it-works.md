@@ -2,6 +2,7 @@
 
 - `core/`: everything but the screens, plain Kotlin. `ClusterMap.kt` is what
   happens in the car, `Car.kt` the SSH connection, `Keys.kt` the phone's key.
+  `Menu.kt` and `Cockpit.kt` are the cockpit settings (`docs/cockpit-settings.md`).
 - `app/`: the screens, and `Finder.kt`, which finds the car (the Wi-Fi's
   gateway, else the devices on the phone's own hotspot).
 - `testcar/`: a stand-in car (clusterMapPrj's unit simulator behind an old
@@ -57,6 +58,31 @@ To look by hand over SSH: `/mnt/app/mib2companion/ClusterMap` (the build),
 `APP_RUN_DONE <code>`, gone after a restart),
 `/mnt/app/eso/lib/gal_dualscreen/package_version.txt` (what is installed).
 
+## Restart
+
+`ClusterMap.restart()` does what Audi's own engineering script in the K3663's
+firmware does (`/eso/hmi/engdefs/scripts/performePersReset.sh`; the MIB2 Toolbox uses the same):
+put `/etc/ooc.allow.reset` there (for that `/mnt/system` is writable for a
+moment), write `hmi-sys-reset` to `/dev/ooc/reset`, take the file away again. The
+unit's own service then saves, shuts down and starts again. Audi's memory
+watchdog uses the same entry. Not while an install or uninstall runs, nor while
+M.I.B. flashes. A change that waits for a restart leaves
+`/tmp/mib2companion.restart` in the car: `/tmp` is RAM, so the restart takes it
+away, whoever did it. Without that entry, or when the car still answers 20
+seconds later, the app says to hold the power button instead. **Works in an A6
+C7.5** (K3663, 0.8.0-test7, 2026-12-28); not tried in another car yet.
+
+**Not `mib2_ioc_flash reboot`** (M.I.B., ClusterMap's `GEM/reboot.sh`, this app up
+to 0.8.0-test5): it was made for updates, when that service is not running. It
+tells the power chip that the main processor has shut down while the service
+still runs. In an A6 (K3663, 2026-12-28) the unit went off and did not start
+again by itself. The tool can also write that chip's program. There is no
+`shutdown` program in the firmware.
+
+By hand: MENU, the knob pressed and the upper right soft key together restart an
+A6 C7.5 at once. No program on the main processor handles these keys, so the app
+cannot ask for the same.
+
 ## Screenshots
 
 `Screens.kt`, with the factory's `/eso/bin/apps/dmdt`; it needs neither an SD
@@ -80,8 +106,30 @@ card nor ClusterMap in the car. The picture is in the unit's `/tmp` until it is 
   developer settings on. The car's
   own screens can be taken (works, 0.7).
 - The same goes for the cluster where ClusterMap's window 3 is such a stream, as
-  in an RS3's logs (P5089). The app sees that in `gd` and says so. On the
-  K3663 it is a `window` and works.
+  in every log of an RS3 with a phone's map on (P5089). So up to 0.7.7 that
+  car only ever gave a picture of its own map. On the K3663 it is a `window`
+  and works. **Now ClusterMap hands the picture over** (its `player/shot.h`): the
+  app makes `/tmp/clustermap-shot.ask`, the player asks the phone for a whole
+  picture (a keyframe) and writes the next one to `.h264`, then `.ready` with its
+  size and the part that the cluster shows. The phone decodes it (`Video.kt`).
+  Nothing restarts and no screen changes. If the phone does not answer, one
+  comes anyway about once a minute (60 s in the RS3's logs), so it can take that
+  long. An older ClusterMap is told apart by the request staying there. A Pixel decodes a
+  1080p sample right (2026-12-27); **the whole way was not tried in a car yet.**
+- A map bigger than the centre screen (RS3, P5089: 1440x455 in a 1440x542
+  cluster, `gd` and `gs`) lost its right 640 pixels that way, and the car's small
+  route window lay on top of it (0.7.7, tester, 2026-12-27). There the app first asks
+  for the cluster itself (`ts 4`, then `ts 1`). **That works in the RS3**
+  (0.7.8-test1, the tester's picture, 2026-12-27), but the map in it is moved 476
+  pixels to the left: its first third is missing and as much is black on the
+  right. So the app also takes the map's window on the centre screen, which holds
+  the left 800 pixels, finds by how much the two overlap (`join` in `Picture.kt`)
+  and joins them. If they do not fit, as when the car moves, it shows the left
+  part and says so. The joining worked with the tester's two pictures; the whole
+  way was not tried in an RS3 yet.
+- A picture of the car's own map can simply be right: in the tester's second round
+  ClusterMap was no longer installed (`gal` without its hook in the log). The app
+  now says that.
 - Tried in the car (K3663, 2026-12-26, 0.7): the cluster map comes out right,
   800x298 at the top of an 800x480 picture; the app cuts the rest off.
 
@@ -100,8 +148,9 @@ card nor ClusterMap in the car. The picture is in the unit's `/tmp` until it is 
 - Settings: a zip whose `gal_dualscreen.conf` was edited brings its own. Else a
   new build takes over the owner's lines (the installer does), and the same
   build again uses the last install's file.
-- The green menu's ClusterMap entries still run from an SD card: it has to be in
-  the slot to use them.
+- The green menu's ClusterMap entries in the car still run from an SD card: it has
+  to be in the slot to use them. **Cockpit settings** in the app runs the same
+  scripts from the copy in the car, with no card.
 - The car is known by its SSH greeting (`OpenSSH_5.2 QNX_Secure_Shell`), read
   before anything is sent. Home routers have SSH too: one was taken for the car.
 - The app ties its connection to the Wi-Fi itself (`Finder.kt`), so the Wi-Fi need

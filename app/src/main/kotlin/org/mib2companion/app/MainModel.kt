@@ -12,15 +12,21 @@ import androidx.annotation.StringRes
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.MutableLiveData
+import org.mib2companion.core.Box
 import org.mib2companion.core.Build
 import org.mib2companion.core.Car
 import org.mib2companion.core.ClusterMap
+import org.mib2companion.core.Cockpit
+import org.mib2companion.core.Entry
+import org.mib2companion.core.Gaps
+import org.mib2companion.core.Item
 import org.mib2companion.core.KeyRefused
 import org.mib2companion.core.NotTheCar
 import org.mib2companion.core.PhoneKey
 import org.mib2companion.core.Problem
 import org.mib2companion.core.Screens
 import org.mib2companion.core.SdPackage
+import org.mib2companion.core.Tile
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -28,7 +34,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
-enum class Screen { SETUP, CARD_GUIDE, DEVICE_GUIDE, SSH_GUIDE, HOME, SHOT, RUN }
+enum class Screen { SETUP, CARD_GUIDE, DEVICE_GUIDE, SSH_GUIDE, HOME, SHOT, TUNE, PLACE, RUN }
 
 /** Why there is no car. */
 enum class Trouble(@StringRes val title: Int, @StringRes val text: Int) {
@@ -46,6 +52,8 @@ enum class Task(@StringRes val first: Int, @StringRes val done: Int, @StringRes 
     CLUSTER(R.string.step_shot, R.string.shot_cluster, R.string.done_shot_text);
 
     val picture get() = this == CENTRE || this == CLUSTER
+    /** What it changed counts after a restart of the unit. */
+    val restarts get() = this == INSTALL || this == UNINSTALL
 }
 
 data class State(
@@ -57,6 +65,8 @@ data class State(
     val joining: Boolean = false,
     /** The car's Wi-Fi is lost, and the app is joining it again by itself. */
     val returning: Boolean = false,
+    /** The unit was told to restart, and has not been seen since. */
+    val restarting: Boolean = false,
     /** The Wi-Fi the owner chose had no car on it: the list opens again. */
     val wrongWifi: String? = null,
     val host: String = "",
@@ -76,7 +86,17 @@ data class State(
     val file: File? = null,
     /** Where [file] was saved, in words. */
     val saved: String? = null,
+    /** The car's own menu and settings, and the page of it that is open. */
+    val look: Cockpit.Look? = null,
+    val page: String? = null,
+    /** The tile being placed: where it is shown, and what is saved for it. */
+    val tile: Tile? = null,
+    val box: Box? = null,
+    val gaps: Gaps = Gaps.OWN,
 )
+
+/** The menu is in the car, or this phone has the same build and can bring it there. */
+val State.canTune get() = car != null && (car.menu || car.installed && car.version != null && car.version == build)
 
 /** Does the work on one thread, and keeps it going when the screen turns. */
 class MainModel(app: Application) : AndroidViewModel(app) {
@@ -138,7 +158,7 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     private fun work(start: State.() -> State, failed: State.() -> State = { this }, job: () -> Unit) {
         if (now.busy) return
         carWifi.stopWaiting()
-        set { start().copy(busy = true, returning = false, note = null) }
+        set { start().copy(busy = true, returning = false, restarting = false, note = null) }
         worker.execute {
             val problem = try {
                 job()
@@ -192,11 +212,11 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     private fun refresh() {
         val i = map().info()
         setupDone()
-        set { copy(car = i, trouble = null) }
+        set { copy(car = i, trouble = null, restarting = false) }
     }
 
     /** The three questions of [glance]; a test answers them itself. */
-    internal class Eyes(val near: () -> Place?, val answers: (Place) -> Boolean, val onWifi: () -> Boolean, val info: () -> ClusterMap.Info)
+    internal class Eyes(val near: () -> Place?, val answers: (Place) -> Boolean, val onWifi: () -> Boolean, val info: () -> ClusterMap.Info, val now: () -> Long = android.os.SystemClock::elapsedRealtime)
 
     private fun finder() = Finder(getApplication()) { carWifi.network }
     internal var eyes = Eyes({ finder().near(address) }, { p -> Car.answers(p.host, open = p::socket) }, { finder().onWifi }, { map().info() })
@@ -228,6 +248,11 @@ class MainModel(app: Application) : AndroidViewModel(app) {
         val s = now
         if (s.busy || s.trouble == Trouble.REFUSED || s.screen !in listOf(Screen.HOME, Screen.SHOT, Screen.RUN)) return
         fun tell(change: State.() -> State) = set { if (busy) this else change() } // the owner was quicker
+        if (s.restarting) {
+            val since = eyes.now() - restartedAt
+            if (since < DOWN_MS) return // it may still answer on its way down
+            if (since > RESTART_MS) tell { copy(restarting = false) }
+        }
         val p = place
         if (s.car != null) {
             if (p != null && (eyes.answers(p) || eyes.answers(p))) return
@@ -251,7 +276,7 @@ class MainModel(app: Application) : AndroidViewModel(app) {
         try {
             val i = eyes.info()
             setupDone()
-            tell { copy(car = i, trouble = null, returning = false, host = place?.host.orEmpty(), note = if (screen == Screen.HOME) null else note) }
+            tell { copy(car = i, trouble = null, returning = false, restarting = false, host = place?.host.orEmpty(), note = if (screen == Screen.HOME) null else note) }
         } catch (_: KeyRefused) {
             place = null
             tell { copy(trouble = Trouble.REFUSED, returning = false) }
@@ -298,7 +323,7 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     fun leaveCar() { carWifi.stopWaiting(); carWifi.release(); set { copy(returning = false) } }
 
     /** On the worker: a join may still be waiting, and the screen must not. */
-    override fun onCleared() { watch(false); worker.execute(::leaveCar) }
+    override fun onCleared() { watch(false); worker.execute { follow { it.cancel() }; endPlacing(null); leaveCar() } }
 
     /** Set when the owner goes to the Wi-Fi settings from here: look for the car on the way back. */
     var lookOnReturn = false
@@ -319,6 +344,22 @@ class MainModel(app: Application) : AndroidViewModel(app) {
 
     fun uninstall() = run(Task.UNINSTALL) { if (!it.uninstall(kept())) throw Problem(str(R.string.run_failed)); refreshQuietly() }
 
+    private var restartedAt = 0L
+
+    /** As ten seconds on the power button. Home then waits for the car by itself. */
+    fun restart() = work({ copy(screen = if (screen == Screen.TUNE) Screen.TUNE else Screen.HOME) }) {
+        if (place == null) find()
+        map().restart()
+        restarted()
+    }
+
+    internal fun restarted() {
+        restartedAt = eyes.now()
+        place = null
+        val again = carWifi.joined
+        set { copy(screen = Screen.HOME, car = null, trouble = null, look = null, page = null, restarting = true, returning = again) }
+    }
+
     fun status() = run(Task.STATUS) { say(it.status(kept())); set { copy(details = true) } }
 
     fun logs() = run(Task.LOGS) { m ->
@@ -328,12 +369,123 @@ class MainModel(app: Application) : AndroidViewModel(app) {
         set { copy(file = f) }
     }
 
+    private val cockpit = Cockpit(::connect)
+
+    fun tune() = work({ copy(screen = Screen.TUNE, look = null, page = null) }) {
+        if (place == null) find()
+        if (map().info().menu.not()) { map().bring(kept()); refresh() }
+        val l = cockpit.look()
+        set { copy(look = l) }
+    }
+
+    fun page(name: String?) = set { if (busy) this else copy(page = name, note = null) }
+
+    fun change(entry: Entry) {
+        val before = now.look ?: return
+        work({ this }) {
+            val (said, l) = cockpit.run(entry, before)
+            val text = Cockpit.note(said).takeLast(NOTE_LINES).toMutableList()
+            if (Cockpit.needsInstall(said)) text += str(R.string.tune_install)
+            set { copy(look = l, car = car?.copy(due = l.due), note = text.joinToString("\n").ifEmpty { null }) }
+        }
+    }
+
+    fun turn(dial: Item.Dial, to: Int) {
+        val before = now.look ?: return
+        work({ this }) { val l = cockpit.turn(dial, to, before); set { copy(look = l, note = str(R.string.placed)) } }
+    }
+
+    /** Open while a tile is placed; only the worker uses it. */
+    private var placing: Cockpit.Placing? = null
+    @Volatile private var wanted: Gaps? = null
+    private val sending = AtomicBoolean()
+
+    fun startPlacing(tile: Tile) {
+        val before = now.look ?: return
+        work({ this }) {
+            val p = cockpit.place(tile, before)
+            placing = p
+            wanted = null
+            set { copy(screen = Screen.PLACE, tile = tile, box = p.start, gaps = Gaps.of(p.start)) }
+            main.postDelayed(stillThere, STILL_MS)
+        }
+    }
+
+    /** The tile at [box]; [gaps] when they are not simply those of the box. */
+    fun move(box: Box, gaps: Gaps = Gaps.of(box)) {
+        if (now.busy || now.screen != Screen.PLACE) return
+        set { copy(box = box, gaps = gaps) }
+        wanted = gaps
+        // Only the newest place goes out: a fast wheel must not queue up.
+        if (sending.compareAndSet(false, true)) worker.execute { sending.set(false); wanted?.let { g -> wanted = null; follow { it.show(g) } } }
+    }
+
+    private fun State.ownAt(b: Box) = if (gaps == Gaps.OWN) copy(box = b) else this
+
+    /** The player's own place: it says itself where that is. */
+    fun ownPlace() {
+        if (now.busy || now.screen != Screen.PLACE) return
+        set { copy(gaps = Gaps.OWN) }
+        wanted = null
+        worker.execute { follow { p -> p.show(Gaps.OWN); Thread.sleep(OWN_MS); p.still()?.let { b -> set { ownAt(b) } } } }
+    }
+
+    private val stillThere = object : Runnable {
+        override fun run() {
+            if (now.screen != Screen.PLACE) return
+            val sent = now
+            worker.execute {
+                follow { p ->
+                    val b = p.still() ?: return@follow
+                    val at = sent.box ?: return@follow
+                    val off = sent.gaps != Gaps.OWN && (kotlin.math.abs(b.x - at.x) > NEAR || kotlin.math.abs(b.y - at.y) > NEAR)
+                    set { if (box !== at || screen != Screen.PLACE) this else copy(note = if (off) str(R.string.place_not_shown) else null) }
+                }
+            }
+            main.postDelayed(this, STILL_MS)
+        }
+    }
+
+    /** On the worker; a lost connection ends the placing. */
+    private fun follow(job: (Cockpit.Placing) -> Unit) {
+        val p = placing ?: return
+        try { job(p) } catch (e: Problem) { endPlacing(e.message) }
+    }
+
+    private fun endPlacing(note: String?) {
+        placing?.close()
+        placing = null
+        set { if (screen == Screen.PLACE) copy(screen = Screen.TUNE, note = note) else this }
+    }
+
+    fun savePlace() {
+        val g = now.gaps
+        val before = now.look
+        work({ this }) {
+            val said = try {
+                placing?.save(g) ?: throw Problem(Car.LOST)
+                before?.let { b -> val l = cockpit.again(b); set { copy(look = l) } }
+                str(R.string.placed)
+            } catch (e: Problem) { e.message }
+            endPlacing(said)
+        }
+    }
+
+    fun cancelPlace() {
+        set { copy(screen = Screen.TUNE, note = null) }
+        worker.execute { follow { it.cancel() }; endPlacing(null) }
+    }
+
     fun shot(task: Task) = run(task) {
         val s = Screens(::connect, ::say)
         val cluster = task == Task.CLUSTER
         val p = if (cluster) s.cluster() else s.centre()
-        val f = fresh(if (cluster) "cluster" else "centre", "yyyyMMdd-HHmmss", "png").apply { writeBytes(if (cluster) cut(p.png) else p.png) }
-        set { copy(file = f, note = if (p.ownMap) str(R.string.shot_own_map) else null) }
+        val sent = p.sent
+        val whole = if (sent != null) sent.part.let { still(sent.h264, sent.width, sent.height, it.left, it.top, it.width, it.height) } ?: throw Problem(str(R.string.shot_not_decoded))
+            else p.cluster?.let { join(cut(p.png), it) }
+        if (p.cluster != null) say(if (whole != null) "Joined the two pictures." else "The two pictures do not fit together: did the map move?")
+        val f = fresh(if (cluster) "cluster" else "centre", "yyyyMMdd-HHmmss", "png").apply { writeBytes(whole ?: if (cluster) cut(p.png) else p.png) }
+        set { copy(file = f, note = listOfNotNull(R.string.shot_part.takeIf { p.part && whole == null }, (if (now.car?.installed == false) R.string.shot_not_installed else if (p.phoneRuns) R.string.shot_put_back else R.string.shot_own_map).takeIf { p.ownMap }).joinToString("\n\n") { str(it) }.ifEmpty { null }) }
     }
 
     /** The only file the app keeps for saving. */
@@ -422,7 +574,7 @@ class MainModel(app: Application) : AndroidViewModel(app) {
         throw Said(R.string.command_copied)
     }
 
-    private companion object { const val GLANCE_MS = 5_000L; const val MAX_TRIES = 15 }
+    private companion object { const val GLANCE_MS = 5_000L; const val MAX_TRIES = 15; const val DOWN_MS = 20_000L; const val RESTART_MS = 240_000L; const val NOTE_LINES = 8; const val STILL_MS = 5_000L; const val OWN_MS = 700L; const val NEAR = 4 }
 
     /** Ends a job with a note for the screen, good or bad. */
     private fun Said(@StringRes id: Int) = Problem(str(id))

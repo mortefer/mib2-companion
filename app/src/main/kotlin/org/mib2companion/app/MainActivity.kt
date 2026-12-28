@@ -15,10 +15,13 @@ import android.provider.Settings
 import android.text.InputType
 import android.view.View
 import android.view.WindowManager
+import android.widget.Button
+import android.widget.CompoundButton
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.PopupMenu
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -34,7 +37,15 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.mib2companion.app.databinding.ActivityMainBinding
+import org.mib2companion.app.databinding.RowPageBinding
+import org.mib2companion.app.databinding.WheelRowBinding
+import org.mib2companion.core.Box
 import org.mib2companion.core.ClusterMap.Step
+import org.mib2companion.core.Cockpit
+import org.mib2companion.core.Entry
+import org.mib2companion.core.Gaps
+import org.mib2companion.core.Item
+import org.mib2companion.core.Tile
 
 class MainActivity : ComponentActivity() {
     private val model: MainModel by viewModels()
@@ -82,6 +93,16 @@ class MainActivity : ComponentActivity() {
         ui.logs.setOnClickListener { model.logs() }
         ui.status.setOnClickListener { model.status() }
         ui.shot.setOnClickListener { model.show(Screen.SHOT) }
+        ui.tuneOpen.setOnClickListener { model.tune() }
+        ui.tuneBack.setOnClickListener { leaveTune() }
+        ui.tuneRestart.setOnClickListener { askRestart() }
+        ui.placeCancel.setOnClickListener { model.cancelPlace() }
+        ui.placeSave.setOnClickListener { model.savePlace() }
+        ui.ownPlace.setOnClickListener { model.ownPlace() }
+        ui.preview.onMove = { x, y -> model.state.value!!.box?.let { model.move(it.at(x, y)) } }
+        wheel(ui.wheelX, R.string.across) { b, by -> b.at(b.x + by, b.y) }
+        wheel(ui.wheelY, R.string.down) { b, by -> b.at(b.x, b.y + by) }
+        wheel(ui.wheelSize, R.string.size) { b, by -> model.state.value!!.tile?.sized(b, b.h + by) ?: b }
         ui.shotCentre.setOnClickListener { model.shot(Task.CENTRE) }
         ui.shotCluster.setOnClickListener { model.shot(Task.CLUSTER) }
         ui.more.setOnClickListener { menu() }
@@ -94,6 +115,8 @@ class MainActivity : ComponentActivity() {
                 // Work goes on in the background; leaving it half done is not offered.
                 s.busy || s.screen == Screen.HOME || s.screen == Screen.SETUP -> moveTaskToBack(true)
                 s.screen == Screen.RUN -> leaveRun()
+                s.screen == Screen.PLACE -> model.cancelPlace()
+                s.screen == Screen.TUNE -> leaveTune()
                 s.screen == Screen.SHOT || s.screen == Screen.SSH_GUIDE && s.from == Screen.HOME -> model.show(Screen.HOME)
                 else -> model.show(Screen.SETUP)
             }
@@ -150,6 +173,7 @@ class MainActivity : ComponentActivity() {
             R.string.menu_build to ::chooseBuild,
             (R.string.menu_wifi to ::chooseWifi).takeIf { canJoin },
             R.string.menu_address to ::askAddress,
+            (R.string.restart to ::askRestart).takeIf { model.state.value!!.car != null },
             R.string.menu_setup to { model.show(Screen.SETUP) },
             R.string.menu_uninstall to { ask(getString(R.string.uninstall_question), R.string.uninstall_warning, R.string.uninstall, model::uninstall) },
             R.string.menu_licences to ::licences,
@@ -157,6 +181,10 @@ class MainActivity : ComponentActivity() {
         items.forEachIndexed { i, (t, _) -> menu.add(0, i, i, t) }
         setOnMenuItemClickListener { items[it.itemId].second(); true }
     }.show()
+
+    private fun askInstall() = ask(getString(R.string.install_question, model.state.value!!.build), R.string.install_warning, R.string.install_now, model::install)
+
+    private fun askRestart() = ask(getString(R.string.restart_question), R.string.restart_warning, R.string.restart_now, model::restart)
 
     private fun licences() {
         val text = assets.open("licences.txt").bufferedReader().use { it.readText() }
@@ -232,7 +260,7 @@ class MainActivity : ComponentActivity() {
             chooseWifi()
             return
         }
-        val screens = mapOf(Screen.HOME to ui.home, Screen.SETUP to ui.setup, Screen.CARD_GUIDE to ui.cardGuide, Screen.DEVICE_GUIDE to ui.deviceGuide, Screen.SSH_GUIDE to ui.sshGuide, Screen.SHOT to ui.shotPage, Screen.RUN to ui.run)
+        val screens = mapOf(Screen.HOME to ui.home, Screen.SETUP to ui.setup, Screen.CARD_GUIDE to ui.cardGuide, Screen.DEVICE_GUIDE to ui.deviceGuide, Screen.SSH_GUIDE to ui.sshGuide, Screen.SHOT to ui.shotPage, Screen.TUNE to ui.tune, Screen.PLACE to ui.placing, Screen.RUN to ui.run)
         screens.forEach { (k, v) ->
             if (k == s.screen && !v.isVisible) v.scrollTo(0, 0)
             v.isVisible = k == s.screen
@@ -240,6 +268,8 @@ class MainActivity : ComponentActivity() {
         when (s.screen) {
             Screen.HOME -> home(s)
             Screen.RUN -> run(s)
+            Screen.TUNE -> tune(s)
+            Screen.PLACE -> place(s)
             else -> {
                 ui.cardNote.text = s.note
                 ui.deviceNote.text = s.note
@@ -257,6 +287,7 @@ class MainActivity : ComponentActivity() {
         when {
             s.joining -> { title = R.string.home_joining; text = R.string.home_joining_text; button = R.string.find_car; act = {} }
             s.busy -> { title = R.string.home_looking; text = R.string.home_looking_text; button = R.string.find_car; act = {} }
+            s.restarting && s.trouble != Trouble.REFUSED -> { title = R.string.home_restarting; text = R.string.home_restarting_text; button = R.string.wifi_settings; act = ::wifiSettings }
             s.returning -> { title = R.string.home_returning; text = R.string.home_returning_text; button = R.string.wifi_settings; act = ::wifiSettings }
             s.trouble != null -> {
                 title = s.trouble.title; text = s.trouble.text
@@ -264,23 +295,26 @@ class MainActivity : ComponentActivity() {
                 else { button = R.string.wifi_settings; act = ::wifiSettings }
             }
             car == null -> { title = R.string.home_away; text = R.string.home_away_text; button = R.string.find_car; act = model::findCar }
+            car.due -> { title = R.string.home_connected; text = R.string.due; button = R.string.restart; act = ::askRestart }
             s.build == null -> { title = R.string.home_connected; text = R.string.home_no_build; button = R.string.choose_build; act = ::chooseBuild }
             else -> {
                 title = R.string.home_connected
                 text = if (same) R.string.home_same else R.string.home_ready
                 button = if (same) R.string.install_again else if (car.installed) R.string.update else R.string.install
-                act = { ask(getString(R.string.install_question, s.build), R.string.install_warning, R.string.install_now, model::install) }
+                act = ::askInstall
             }
         }
         ui.homeTitle.setText(title)
-        ui.homeText.text = s.note.takeIf { s.trouble == null && !s.busy } ?: if (s.joining) getString(text, model.wifiName) else getString(text)
+        ui.homeText.text = s.note.takeIf { s.trouble == null && !s.busy && !s.restarting } ?: if (s.joining) getString(text, model.wifiName) else getString(text)
         // Without the car the app's own way in comes first; the phone's settings are the second one.
         val join = canJoin && car == null && s.trouble != Trouble.REFUSED
         ui.main.setText(if (join) R.string.join else button)
         ui.main.setOnClickListener { if (!join) act() else if (model.wifiIsCars) model.joinCar() else chooseWifi() }
-        ui.second.isVisible = join && !s.busy
-        ui.second.setText(button)
-        ui.second.setOnClickListener { act() }
+        // While a restart is due it comes first, and another build can still be installed.
+        val other = !join && car?.due == true && s.build != null
+        ui.second.isVisible = (join || other) && !s.busy
+        ui.second.setText(if (!other) button else if (same) R.string.install_again else if (car.installed) R.string.update else R.string.install)
+        ui.second.setOnClickListener { if (other) askInstall() else act() }
         ui.factCar.text = when {
             car == null -> getString(R.string.not_checked)
             !car.installed -> getString(R.string.not_installed)
@@ -290,11 +324,146 @@ class MainActivity : ComponentActivity() {
         ui.change.isVisible = s.build != null
         for (b in listOf(ui.main, ui.more, ui.factPhoneRow)) b.isEnabled = !s.busy
         val lost = !s.busy && (s.trouble == Trouble.NO_WIFI || s.trouble == Trouble.OTHER_WIFI)
-        ui.carRow.isVisible = !lost
-        ui.shot.isVisible = !lost
+        // What needs the car shows only with the car.
+        ui.carRow.isVisible = car != null
+        ui.shot.isVisible = car != null
+        ui.tuneOpen.isVisible = !lost && s.canTune
+        ui.tuneOpen.isEnabled = !s.busy
+        ui.tuneWhy.isVisible = !s.busy && car != null && !s.canTune
+        ui.tuneWhy.text = when {
+            car?.installed != true -> getString(R.string.tune_needs_map)
+            car.version == null -> getString(R.string.tune_needs_app)
+            else -> getString(R.string.tune_needs_build, car.version)
+        }
         ui.lostRow.isVisible = lost
         ui.homeSsh.isVisible = s.trouble == Trouble.OTHER_WIFI
-        for (b in listOf(ui.logs, ui.status, ui.shot)) b.isEnabled = !s.busy && car != null
+        for (b in listOf(ui.logs, ui.status, ui.shot)) b.isEnabled = !s.busy
+    }
+
+    private fun leaveTune() = if (model.state.value!!.page != null) model.page(null) else model.show(Screen.HOME)
+
+    private var tuned: List<Any?>? = null
+
+    /** The car's own menu: its pages, then the rows of one. */
+    private fun tune(s: State) {
+        val page = s.look?.pages?.firstOrNull { it.name == s.page }
+        ui.tuneTitle.text = page?.title ?: getString(R.string.tune)
+        ui.tuneText.text = page?.about?.replaceFirstChar { it.uppercase() } ?: getString(R.string.tune_text)
+        val copied = s.progress?.takeIf { s.busy }
+        ui.tuneNote.text = if (copied != null) getString(R.string.tune_copying, copied.first, copied.second) else s.note
+        ui.tuneNote.isVisible = copied != null || s.note != null
+        ui.tuneBusy.isVisible = s.busy
+        ui.tuneBack.isEnabled = !s.busy
+        ui.tuneRestart.isEnabled = !s.busy
+        ui.tuneRestart.isVisible = s.look?.due == true
+        ui.tuneDue.isVisible = s.look?.due == true
+        val shown = listOf(s.look, page, s.busy)
+        if (shown == tuned) return
+        if (tuned?.get(1) !== page) ui.tune.scrollTo(0, 0)
+        tuned = shown
+        ui.tuneList.removeAllViews()
+        val look = s.look ?: return
+        if (page == null) look.pages.forEach { p ->
+            val r = RowPageBinding.inflate(layoutInflater, ui.tuneList, true)
+            r.title.text = p.title
+            r.about.text = p.about?.replaceFirstChar { it.uppercase() }
+            r.about.isVisible = p.about != null
+            r.root.setOnClickListener { model.page(p.name) }
+            r.root.isEnabled = !s.busy
+        }
+        else page.items.forEach { item(it, look, !s.busy) }
+    }
+
+    private fun <V : View> row(layout: Int, able: Boolean): V {
+        @Suppress("UNCHECKED_CAST") val v = layoutInflater.inflate(layout, ui.tuneList, false) as V
+        v.isEnabled = able
+        ui.tuneList.addView(v)
+        return v
+    }
+
+    private fun item(i: Item, look: Cockpit.Look, able: Boolean) {
+        when (i) {
+            is Item.Pick -> {
+                val isOn = i.isOn(look.conf)
+                val chosen = i.chosen(look.conf)
+                val off = i.off
+                if (off != null) row<CompoundButton>(R.layout.row_switch, able).apply {
+                    text = i.title
+                    isChecked = isOn
+                    // The car decides how it stands: until it has answered, the switch stays as it is.
+                    setOnClickListener { isChecked = isOn; change(if (isOn) off else i.on.first()) }
+                } else if (i.title != null) row<TextView>(R.layout.row_heading, true).text = i.title
+                if (off == null || isOn && i.on.size > 1) i.on.forEachIndexed { n, e ->
+                    row<CompoundButton>(R.layout.row_choice, able).apply {
+                        text = i.names[n]
+                        isChecked = e === chosen
+                        setOnClickListener { isChecked = e === chosen; if (e !== chosen) change(e) }
+                    }
+                }
+                if (chosen == null && (off == null || isOn && i.on.size > 1)) row<TextView>(R.layout.row_note, true).setText(R.string.not_set)
+            }
+            is Item.Dial -> {
+                val r = WheelRowBinding.inflate(layoutInflater, ui.tuneList, true)
+                val now = look.conf[i.key]?.toIntOrNull()
+                var at = i.values.indexOf(now).takeIf { it >= 0 } ?: (i.values.size / 2)
+                r.name.text = i.title
+                val set = row<Button>(R.layout.row_button, false).apply { setText(R.string.set_to) }
+                fun show() { r.value.text = if (now == null && !set.isEnabled) "" else i.values[at].toString() }
+                fun by(n: Int) { at = (at + n).coerceIn(i.values.indices); set.isEnabled = i.values[at] != now; show() }
+                r.wheel.onTurn = ::by
+                r.less.setOnClickListener { by(-1) }
+                r.more.setOnClickListener { by(1) }
+                r.less.contentDescription = getString(R.string.less, i.title)
+                r.more.contentDescription = getString(R.string.more_of, i.title)
+                for (v in listOf(r.wheel, r.less, r.more)) v.isEnabled = able
+                set.setOnClickListener { model.turn(i, i.values[at]) }
+                show()
+            }
+            is Item.Place -> {
+                val on = look.shows(i.tile)
+                row<Button>(R.layout.row_button, able && on).apply {
+                    setText(if (on) R.string.place else R.string.place_off)
+                    setOnClickListener { model.startPlacing(i.tile) }
+                }
+                val whose = getString(if (look.placed(i.tile)) R.string.place_yours else R.string.place_own)
+                if (on) row<TextView>(R.layout.row_note, true).text = look.boxes[i.tile.key]?.let { getString(R.string.place_at, whose, it.x, it.y, it.h) } ?: whose
+            }
+            is Item.Act -> row<Button>(R.layout.row_button, able).apply { text = i.entry.label; setOnClickListener { change(i.entry) } }
+        }
+    }
+
+    /** Asks first where the entry itself says that it installs again: that takes minutes. */
+    private fun change(e: Entry) {
+        if ("install" !in e.label.lowercase()) return model.change(e)
+        MaterialAlertDialogBuilder(this).setTitle(R.string.tune_question).setMessage(e.label + "\n\n" + getString(R.string.install_warning))
+            .setPositiveButton(R.string.tune_change) { _, _ -> model.change(e) }.setNegativeButton(R.string.cancel, null).show()
+    }
+
+    private fun wheel(r: WheelRowBinding, name: Int, by: (Box, Int) -> Box) {
+        val turn = { n: Int -> model.state.value!!.box?.let { model.move(by(it, n)) }; Unit }
+        r.name.setText(name)
+        r.wheel.onTurn = turn
+        r.less.setOnClickListener { turn(-1) }
+        r.more.setOnClickListener { turn(1) }
+        r.less.contentDescription = getString(R.string.less, getString(name))
+        r.more.contentDescription = getString(R.string.more_of, getString(name))
+    }
+
+    private fun place(s: State) {
+        val b = s.box ?: return
+        val t = s.tile ?: return
+        ui.placeTitle.text = t.name
+        ui.placeNote.text = s.note ?: getString(R.string.place_hint)
+        ui.preview.show(t, b, s.look?.let { l -> l.tiles.filter(l::shows).mapNotNull { o -> l.boxes[o.key]?.let { o to it } }.toMap() }.orEmpty())
+        ui.wheelX.value.text = getString(R.string.pixels, b.x)
+        ui.wheelY.value.text = getString(R.string.pixels, b.y)
+        ui.wheelSize.value.text = getString(R.string.pixels, b.h)
+        val dials = Cockpit.hasDials(b) && t.key == Tile.CAR_DATA && b.style == 1
+        ui.leftGauge.isVisible = dials
+        ui.rightGauge.isVisible = dials
+        ui.leftGauge.setOnClickListener { model.move(Cockpit.LEFT_DIAL, Gaps.of(Cockpit.LEFT_DIAL)) }
+        ui.rightGauge.setOnClickListener { model.move(Cockpit.RIGHT_DIAL, Gaps.of(Cockpit.RIGHT_DIAL)) }
+        for (v in listOf(ui.preview, ui.leftGauge, ui.rightGauge, ui.ownPlace, ui.placeSave, ui.placeCancel) + listOf(ui.wheelX, ui.wheelY, ui.wheelSize).flatMap { listOf(it.wheel, it.less, it.more) }) v.isEnabled = !s.busy
     }
 
     private fun run(s: State) {
@@ -343,10 +512,11 @@ class MainActivity : ComponentActivity() {
         ui.runDetails.setText(if (s.details) R.string.hide_details else R.string.details)
         ui.runMain.isVisible = !s.busy
         val unsaved = s.file != null && s.saved == null
+        val restart = done && s.task.restarts
         ui.runMain.isEnabled = true
-        ui.runMain.setText(if (s.failed) R.string.try_again else if (unsaved) R.string.save_file else R.string.done)
-        ui.runMain.setOnClickListener { if (s.failed) model.again() else if (unsaved) save(s) else leaveRun() }
-        ui.runBack.isVisible = !s.busy && (s.failed || unsaved)
+        ui.runMain.setText(if (s.failed) R.string.try_again else if (unsaved) R.string.save_file else if (restart) R.string.restart else R.string.done)
+        ui.runMain.setOnClickListener { if (s.failed) model.again() else if (unsaved) save(s) else if (restart) askRestart() else leaveRun() }
+        ui.runBack.isVisible = !s.busy && (s.failed || unsaved || restart)
         if (s.busy && s.details) ui.run.post { ui.run.fullScroll(View.FOCUS_DOWN) }
     }
 

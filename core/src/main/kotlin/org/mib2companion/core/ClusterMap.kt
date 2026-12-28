@@ -21,8 +21,8 @@ class ClusterMap(
     private val step: (Step) -> Unit = {},
     private val progress: (Int, Int) -> Unit = { _, _ -> },
 ) {
-    /** [version] is the installed one, null when unknown; [kept]: the scripts are in the car, from this app. */
-    class Info(val train: String, val installed: Boolean, val version: String?, val kept: Boolean)
+    /** [version] is the installed one, null when unknown; [kept]: the scripts are in the car, from this app; [menu]: and they are the installed version's, with its green menu; [due]: something was changed that counts only after a restart. */
+    data class Info(val train: String, val installed: Boolean, val version: String?, val kept: Boolean, val menu: Boolean = installed && kept, val due: Boolean = false)
 
     enum class Step { CHECK, COPY, RUN, COLLECT, FETCH }
 
@@ -38,6 +38,8 @@ class ClusterMap(
             done
             if [ -f $PKG/enable_hook.sh ]; then echo "kept yes"; fi
             if [ -f /mnt/app/eso/lib/gal_dualscreen/libgal_hook.so ]; then echo "installed yes"; fi
+            if [ -r $PKG/GEM/cluster-map.esd ] && [ -r $PKG/scripts/menu_switch.sh ]; then echo "menu `sed -n 1p $PKG/scripts/package_version.txt`"; fi
+            if [ -f $DUE ]; then echo "due yes"; fi
             if [ -r $SAVED_VERSION ]; then echo "running `sed -n 1p $SAVED_VERSION`"; fi
             """.trimIndent()
         )
@@ -45,21 +47,21 @@ class ClusterMap(
         val train = v["train"]?.substringAfter('=', "")?.trim(' ', '"', '\'', '\r').orEmpty()
         if (train.isEmpty()) throw Problem("Something answered, but it is not a MIB2 unit.")
         val installed = v["installed"] == "yes"
-        return Info(train, installed, v["running"].takeIf { installed }, v["kept"] == "yes")
+        return Info(train, installed, v["running"].takeIf { installed }, v["kept"] == "yes", installed && v["menu"] != null && v["menu"] == v["running"], v["due"] == "yes")
     }
 
     /** Sends [build] to the car and runs its installer. Returns whether it reported success. */
     fun install(build: Build): Boolean {
         step(Step.CHECK)
         connect().use { send(it, build) }
-        return runDetached("install")
+        return runDetached("install").also { if (it) connect().use(::due) }
     }
 
     /** [build] is only sent when the car has no scripts from this app yet. */
     fun uninstall(build: Build?): Boolean {
         connect().use { needScripts(it, build) }
         val ok = runDetached("uninstall")
-        if (ok) connect().use { writable(it, "rm -rf $HOME") }
+        if (ok) connect().use { writable(it, "rm -rf $HOME"); due(it) }
         return ok
     }
 
@@ -91,6 +93,40 @@ class ClusterMap(
         names.size
     }
 
+    /** Puts the files of [build] in the car when it is the installed one and they are not there, as after an install from a card. Installs nothing. */
+    fun bring(build: Build?) = connect().use { car ->
+        val i = info(car)
+        if (i.menu) return@use
+        if (build == null || !i.installed || build.version != i.version) throw Problem(Cockpit.NOT_OURS)
+        send(car, build, installs = false)
+    }
+
+    /**
+     * Restarts the car's unit the way Audi's own engineering script does: asks
+     * the service that runs the unit's shutdown ("hmi-sys-reset", settings saved
+     * first). It listens only while [ALLOW] is there. Never `mib2_ioc_flash
+     * reboot`: it reports a shutdown to the power chip behind that service's
+     * back, and the user's A6 went off and stayed off (2026-12-28).
+     */
+    fun restart() {
+        connect().use { car ->
+            if ("busy" in car.run("$BUSY; if pidin ar 2>/dev/null | grep -e enable_hook.sh -e disable_hook.sh | grep -v grep > /dev/null; then echo busy; fi").text) throw Problem(STILL_BUSY)
+            // M.I.B. leaves these while it writes to the unit's chips.
+            if (car.run("for f in flash backup rccd svm vim ambient; do if [ -f /net/rcc/dev/shmem/${'$'}f.mib ]; then exit 1; fi; done").code != 0) throw Problem("M.I.B. is busy in the car. Wait until it has finished.")
+            if (car.run("[ -e $RESET ]").code != 0) throw Problem("This unit has no way to restart from here. $BY_HAND")
+            if (car.run("mount -uw /mnt/system && touch $ALLOW && [ -f $ALLOW ] && sync").code != 0) {
+                car.run(FORBID)
+                throw Problem("The car did not allow the restart. $BY_HAND")
+            }
+            say("Restarting the car's unit...")
+            // On its own in the car, so that a lost connection does not leave the file behind.
+            car.run("sh -c ${quoted("trap '' 1 13 15; sleep 1; echo hmi-sys-reset > $RESET; sleep 3; $FORBID")} < /dev/null > /dev/null 2>&1 &")
+            // Gone is what a restart looks like from here.
+            for (i in 1..RESTART_TRIES) try { car.run("sleep 1", timeoutMs = 5_000) } catch (_: Problem) { return }
+        }
+        throw Problem("The car's unit did not restart. $BY_HAND")
+    }
+
     private fun needScripts(car: Car, build: Build?) {
         if (info(car).kept) return
         send(car, build ?: throw Problem("Choose a ClusterMap build first: its scripts do this in the car."))
@@ -107,7 +143,7 @@ class ClusterMap(
      * Puts [build] in [PKG]. File by file into a folder beside it, each checked
      * by size; only a complete one takes the old one's place.
      */
-    private fun send(car: Car, build: Build) {
+    private fun send(car: Car, build: Build, installs: Boolean = true) {
         info(car) // a MIB2 unit, before anything is written
         val needKb = build.files.values.sumOf { it.size.toLong() } / 1024 + SPARE_KB
         val freeKb = car.run("df -k /mnt/app | tail -1 | awk '{ for (i = 1; i <= NF; i++) if (\$i ~ /%\$/) print \$(i - 1) }'").text.trim().toLongOrNull()
@@ -116,7 +152,8 @@ class ClusterMap(
         val files = build.files.toMutableMap()
         // The same build again, with the settings it came with: those of the last install, not the shipped ones.
         val last = "/mnt/app/eso/lib/gal_dualscreen/gal_dualscreen.card.conf"
-        if (!build.ownSettings && car.run("sed -n 1p $SAVED_VERSION").text.trim() == build.version) {
+        // Also where only the menu is wanted: an entry of it may install again, and must not bring other settings.
+        if ((!build.ownSettings || !installs) && car.run("sed -n 1p $SAVED_VERSION").text.trim() == build.version) {
             val conf = car.run("cat $last")
             if (conf.code == 0 && conf.bytes.isNotEmpty()) files[Build.CONF] = conf.bytes
         }
@@ -156,12 +193,16 @@ class ClusterMap(
      * Runs GEM/[script].sh on its own in the car, so that a lost connection or a
      * closed app cannot stop it half way, and follows its output from here.
      */
-    private fun runDetached(script: String): Boolean {
+    private fun runDetached(script: String) = detached(script).any { it.trim() in markers }
+
+    /** An entry of the green menu: some install again, which must not stop half way either. Returns what it said. */
+    internal fun entry(script: String): List<String> = detached(script)
+
+    private fun detached(script: String): List<String> {
         val out = "/tmp/clustermap_app_$script.txt"
         val sh = "$PKG/GEM/$script.sh"
         connect().use { car ->
-            val busy = car.run("for f in /tmp/clustermap_app_*.txt; do if [ -f \"\$f\" ]; then grep -q '^$DONE' \"\$f\" || echo busy; fi; done").text
-            if ("busy" in busy) throw Problem("The car is still busy with an earlier install or uninstall. Wait a minute, or restart the car's unit.")
+            if ("busy" in car.run(BUSY).text) throw Problem(STILL_BUSY)
             step(Step.RUN)
             say("Running the $script in the car...")
             // The output file exists before this returns, so the first look finds it.
@@ -173,7 +214,7 @@ class ClusterMap(
         return follow(out)
     }
 
-    private fun follow(out: String): Boolean {
+    private fun follow(out: String): List<String> {
         var shown = 0
         val end = System.nanoTime() + RUN_LIMIT_NS
         var lost = false
@@ -187,7 +228,7 @@ class ClusterMap(
                         val lines = text.split('\n').dropLast(1) // the last one may be half written
                         lines.drop(shown).filter { !it.startsWith(DONE) }.forEach(say)
                         shown = maxOf(shown, lines.size)
-                        if (lines.any { it.startsWith(DONE) }) return lines.any { it.trim() in markers }
+                        if (lines.any { it.startsWith(DONE) }) return lines.filter { !it.startsWith(DONE) }
                         Thread.sleep(700)
                     }
                 }
@@ -200,13 +241,25 @@ class ClusterMap(
         throw Problem("No result from the car after ten minutes. Use Status to see what is installed.")
     }
 
-    private companion object {
-        const val HOME = "/mnt/app/mib2companion"
+    internal companion object {
+        /** There while a change waits for a restart, however long the app is closed meanwhile: /tmp is RAM, so the restart itself takes it away. */
+        const val DUE = "/tmp/mib2companion.restart"
+        fun due(car: Car) { car.run(": > $DUE") }
+
+        private const val HOME = "/mnt/app/mib2companion"
         const val PKG = "$HOME/ClusterMap"
-        const val SPARE_KB = 20_000
-        const val UNCHANGED = "Nothing was installed; try again."
-        const val SAVED_VERSION = "/mnt/app/eso/lib/gal_dualscreen/package_version.txt"
-        const val DONE = "APP_RUN_DONE"
-        const val RUN_LIMIT_NS = 600L * 1_000_000_000
+        private const val SPARE_KB = 20_000
+        private const val UNCHANGED = "Nothing was installed; try again."
+        private const val SAVED_VERSION = "/mnt/app/eso/lib/gal_dualscreen/package_version.txt"
+        private const val DONE = "APP_RUN_DONE"
+        /** Says busy while a script of this app still runs in the car. */
+        private const val BUSY = "for f in /tmp/clustermap_app_*.txt; do if [ -f \"\$f\" ]; then grep -q '^$DONE' \"\$f\" || echo busy; fi; done"
+        private const val STILL_BUSY = "The car is still busy with an earlier install or uninstall. Wait a minute, or hold the power button in the car for 10 seconds."
+        private const val RESET = "/dev/ooc/reset"
+        private const val ALLOW = "/etc/ooc.allow.reset"
+        private const val FORBID = "rm -f $ALLOW; sync; mount -ur /mnt/system"
+        private const val BY_HAND = "Hold the power button in the car for 10 seconds instead."
+        private const val RESTART_TRIES = 20
+        private const val RUN_LIMIT_NS = 600L * 1_000_000_000
     }
 }
