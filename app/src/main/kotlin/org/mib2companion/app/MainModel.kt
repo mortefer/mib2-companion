@@ -116,7 +116,10 @@ class MainModel(app: Application) : AndroidViewModel(app) {
         get() = prefs.getString("address", "")!!
         set(v) { prefs.edit().putString("address", v).apply(); place = null; set { copy(car = null, trouble = null, note = null) } }
 
-    private val carWifi by lazy { CarWifi(app) }
+    private val history = History(File(app.filesDir, "connection.txt"))
+    /** What happened to the connection, newest last. */
+    val connections: String get() = history.text
+    private val carWifi = CarWifi(app, history::add)
 
     /** Name and password of the car's Wi-Fi, as typed by the owner; they stay on this phone. */
     val wifiName: String get() = prefs.getString("wifiName", "")!!
@@ -157,7 +160,6 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     /** Runs [job]; a problem becomes the screen's note, and [failed] what the state then says. */
     private fun work(start: State.() -> State, failed: State.() -> State = { this }, job: () -> Unit) {
         if (now.busy) return
-        carWifi.stopWaiting()
         set { start().copy(busy = true, returning = false, restarting = false, note = null) }
         worker.execute {
             val problem = try {
@@ -174,20 +176,24 @@ class MainModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 "Something went wrong: $e"
             }
-            set { (if (problem == null) this else copy(note = problem).failed()).copy(busy = false, joining = false, progress = null) }
+            // Not there yet, and not refused: the looks go on trying.
+            val on = carWifi.gone
+            set { (if (problem == null) this else copy(note = problem).failed()).copy(busy = false, joining = false, progress = null, returning = on && car == null) }
         }
     }
 
     /** Leaves the reason on Home, and returns it for the screen that asked. */
     private fun noCar(why: Trouble): String {
         place = null
+        history.add("No car: $why.")
         set { copy(trouble = why, car = null) }
         return str(why.title) + ". " + str(why.text)
     }
 
     private fun connect(): Car {
         val p = place ?: throw NotHere(false)
-        if (carWifi.again { !watching } != CarWifi.Answer.ON) throw Problem(str(R.string.join_lost))
+        if (carWifi.gone) carWifi.fresh()
+        if (carWifi.gone && carWifi.waitFor(BACK_MS) != CarWifi.Answer.ON) throw Problem(str(R.string.join_lost))
         return Car.connect(p.host, key.privatePem, open = p::socket)
     }
 
@@ -211,6 +217,7 @@ class MainModel(app: Application) : AndroidViewModel(app) {
 
     private fun refresh() {
         val i = map().info()
+        history.add("Connected to the car.")
         setupDone()
         set { copy(car = i, trouble = null, restarting = false) }
     }
@@ -224,7 +231,8 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     private val looking = AtomicBoolean()
     /** The app is on screen, with no window of Android over it. */
     @Volatile private var watching = false
-    private var tries = 0
+    /** Looks without an answer although the app is on the car's Wi-Fi. */
+    private var silent = 0
 
     private val again = object : Runnable {
         override fun run() {
@@ -236,9 +244,13 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     /** While the app is on screen: notices by itself that the car is gone, or back. */
     fun watch(on: Boolean) {
         watching = on
+        carWifi.covered(!on)
         main.removeCallbacks(again)
         if (on) main.postDelayed(again, 1_000)
     }
+
+    /** The app is left, not only covered by a window: what Android says now is not the owner's no. */
+    fun left() = carWifi.covered(false)
 
     /**
      * One quiet look; the screen changes only with the answer. A car that does
@@ -255,32 +267,44 @@ class MainModel(app: Application) : AndroidViewModel(app) {
         }
         val p = place
         if (s.car != null) {
-            if (p != null && (eyes.answers(p) || eyes.answers(p))) return
+            if (p != null && !carWifi.gone && (eyes.answers(p) || eyes.answers(p))) return
             place = null
-            tries = 0
-            val back = carWifi.joined && carWifi.network == null
+            val back = carWifi.gone
+            history.add("The car is gone.")
             val why = if (back || eyes.onWifi()) null else Trouble.NO_WIFI
             tell { copy(car = null, trouble = why, returning = back, note = if (screen == Screen.HOME) null else note) }
             return
         }
-        if (s.returning && carWifi.joined && carWifi.network == null) {
-            val a = carWifi.again { !watching }
-            if (now.busy) return
-            // Refused by the owner, or five minutes without the car: no more asking.
-            if (a == CarWifi.Answer.REFUSED || a == CarWifi.Answer.NOT_THERE && ++tries >= MAX_TRIES) leaveCar()
-            if (a != CarWifi.Answer.ON) return
+        if (carWifi.gone) {
+            // Only asks, and never waits: the owner may tap meanwhile. Until they say no in Android's window.
+            when (carWifi.ask()) {
+                CarWifi.Answer.REFUSED -> leaveCar()
+                CarWifi.Answer.FAILED -> carWifi.fresh()
+                else -> if (!s.returning) tell { copy(returning = true, trouble = null) }
+            }
+            if (!eyes.onWifi()) return // else the owner may have joined it in the phone's settings
         }
         if (s.trouble == Trouble.NO_WIFI && eyes.onWifi()) tell { copy(trouble = null) }
         else if ((s.trouble == null && s.note == null && !s.returning || s.trouble == Trouble.OTHER_WIFI) && !eyes.onWifi()) tell { copy(trouble = Trouble.NO_WIFI) }
-        place = eyes.near() ?: return
+        place = eyes.near()
+        if (place == null) {
+            // On its Wi-Fi in name only, or the unit restarted: start anew.
+            if (carWifi.network != null && ++silent >= SILENT) { silent = 0; carWifi.drop() }
+            return
+        }
+        silent = 0
+        if (carWifi.gone) carWifi.release() // found another way
         try {
             val i = eyes.info()
+            history.add("Connected to the car.")
             setupDone()
             tell { copy(car = i, trouble = null, returning = false, restarting = false, host = place?.host.orEmpty(), note = if (screen == Screen.HOME) null else note) }
         } catch (_: KeyRefused) {
             place = null
+            history.add("The car does not know this phone.")
             tell { copy(trouble = Trouble.REFUSED, returning = false) }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            history.add("The car answers, but: ${e.message}")
             place = null // still starting; the next look tells
         }
     }
@@ -290,8 +314,12 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     /** The other way in: no trip to the Wi-Fi settings, Android asks right here. */
     fun joinCar() = work({ copy(screen = Screen.HOME, car = null, trouble = null, joining = true) }) {
         place = null
-        val on = try { carWifi.join(wifiName, wifiPassword) } catch (e: IllegalArgumentException) { false } // characters Android does not take
-        if (!on) throw Problem(str(R.string.join_failed))
+        history.add("Connect was tapped.")
+        val a = try { carWifi.join(wifiName, wifiPassword, wifiIsCars) } catch (e: IllegalArgumentException) { CarWifi.Answer.REFUSED } // characters Android does not take
+        if (a != CarWifi.Answer.ON) {
+            if (a == CarWifi.Answer.REFUSED || !wifiIsCars) carWifi.release()
+            throw Problem(str(R.string.join_failed))
+        }
         set { copy(joining = false) }
         try {
             find(waitMs = if (wifiIsCars) 10_000 else 4_000)
@@ -320,10 +348,10 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     fun wrongWifiSeen() = set { copy(wrongWifi = null) }
 
     /** Before the Wi-Fi settings: there the owner chooses, as always. */
-    fun leaveCar() { carWifi.stopWaiting(); carWifi.release(); set { copy(returning = false) } }
+    fun leaveCar() { carWifi.release(); set { copy(returning = false) } }
 
-    /** On the worker: a join may still be waiting, and the screen must not. */
-    override fun onCleared() { watch(false); worker.execute { follow { it.cancel() }; endPlacing(null); leaveCar() } }
+    /** On the worker, which still needs the Wi-Fi to put a tile back; a join ends here. */
+    override fun onCleared() { watch(false); if (now.joining) carWifi.release(); worker.execute { follow { it.cancel() }; endPlacing(null); leaveCar() } }
 
     /** Set when the owner goes to the Wi-Fi settings from here: look for the car on the way back. */
     var lookOnReturn = false
@@ -356,8 +384,8 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     internal fun restarted() {
         restartedAt = eyes.now()
         place = null
-        val again = carWifi.joined
-        set { copy(screen = Screen.HOME, car = null, trouble = null, look = null, page = null, restarting = true, returning = again) }
+        history.add("The unit was told to restart.")
+        set { copy(screen = Screen.HOME, car = null, trouble = null, look = null, page = null, restarting = true) }
     }
 
     fun status() = run(Task.STATUS) { say(it.status(kept())); set { copy(details = true) } }
@@ -574,7 +602,7 @@ class MainModel(app: Application) : AndroidViewModel(app) {
         throw Said(R.string.command_copied)
     }
 
-    private companion object { const val GLANCE_MS = 5_000L; const val MAX_TRIES = 15; const val DOWN_MS = 20_000L; const val RESTART_MS = 240_000L; const val NOTE_LINES = 8; const val STILL_MS = 5_000L; const val OWN_MS = 700L; const val NEAR = 4 }
+    private companion object { const val GLANCE_MS = 5_000L; const val SILENT = 6; const val BACK_MS = 20_000L; const val DOWN_MS = 20_000L; const val RESTART_MS = 240_000L; const val NOTE_LINES = 8; const val STILL_MS = 5_000L; const val OWN_MS = 700L; const val NEAR = 4 }
 
     /** Ends a job with a note for the screen, good or bad. */
     private fun Said(@StringRes id: Int) = Problem(str(id))

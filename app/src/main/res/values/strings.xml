@@ -43,7 +43,7 @@
     <string name="home_joining">Connecting to the car\'s Wi-Fi</string>
     <string name="home_joining_text">Network: %1$s\n\nAndroid may ask first: choose it in Android\'s window. This can take a minute.</string>
     <string name="home_returning">The car\'s Wi-Fi is gone</string>
-    <string name="home_returning_text">The app connects again when it is back, as after a restart of the unit. Keep the app open.</string>
+    <string name="home_returning_text">The app connects by itself when it is back, as after a restart of the unit. Keep the app open.</string>
     <string name="restart">Restart the car\'s unit</string>
     <string name="due">A change waits for a restart of the car\'s unit.</string>
     <string name="restart_question">Restart the car\'s unit?</string>
@@ -54,6 +54,9 @@
     <string name="join_failed">Could not join the car\'s Wi-Fi. Is it on in the car, and are its name and password right? They are under More, Car\'s Wi-Fi.\n\nThe usual way still works: join it in the phone\'s Wi-Fi settings, then tap Find car.</string>
     <string name="join_lost">The car\'s Wi-Fi is gone.</string>
     <string name="menu_wifi">Car\'s Wi-Fi</string>
+    <string name="menu_history">Connection history</string>
+    <string name="history_empty">Nothing yet.</string>
+    <string name="copy">Copy</string>
     <string name="wifi_text">The car shows both on its screen, in the Wi-Fi settings of its hotspot. They stay on this phone.</string>
     <string name="location_text">To list the Wi-Fi networks nearby, Android needs Location switched on. The app does not get your location.</string>
     <string name="location_settings">Location settings</string>

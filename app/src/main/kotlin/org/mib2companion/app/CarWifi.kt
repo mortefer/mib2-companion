@@ -7,76 +7,146 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiNetworkSpecifier
 import android.os.Build
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /**
  * The car's Wi-Fi, joined for this app only: Android asks the owner in a window
- * of its own, and gives the network back at [release] or when the app ends.
- * From Android 10 on; older ones have no such window, and [join] says false.
+ * of its own the first time, and gives the network back at [release] or when the
+ * app ends. From Android 10 on; older ones have no such window, and [join] fails.
+ *
+ * One request at a time, and it is left alone while Android works on it: a new
+ * one starts its scans and tries from the beginning. Android ends a request
+ * with the same "unavailable" for everything: the owner's no, a Wi-Fi not seen
+ * for about 40 seconds, a failed connection. Only with its window open can it
+ * be the owner's no; after the others the app may ask again.
  */
-class CarWifi(context: Context) {
+class CarWifi(context: Context, private val log: (String) -> Unit = {}) {
+    enum class Answer { ON, WAITING, FAILED, REFUSED }
+
     private val cm = context.getSystemService(ConnectivityManager::class.java)
-    private var callback: ConnectivityManager.NetworkCallback? = null
-    @Volatile private var asked: Pair<String, String>? = null
+    private val lock = Object()
+
+    /** Name and password of the Wi-Fi to be on; kept when it is lost. */
+    private var wanted: Pair<String, String>? = null
+    private var request: Request? = null
+    private var refused = false
+    private var endedAt = now() - SETTLE_MS
+    private var ended = 0
+    /** Ended within seconds, one after the other, as with the phone's Wi-Fi off. */
+    private var atOnce = 0
 
     /** Null when it was not joined this way, or is lost. */
     @Volatile var network: Network? = null
         private set
 
-    /** Joined this way, also when it is lost since: [again] can bring it back. */
-    val joined get() = asked != null
+    /** To be joined this way, and it is not there now. */
+    val gone get() = synchronized(lock) { wanted != null && network == null }
 
-    enum class Answer { ON, NOT_THERE, REFUSED }
+    private inner class Request : ConnectivityManager.NetworkCallback() {
+        val since = now()
+        /** Something was over the app meanwhile: Android's window, perhaps. */
+        var covered = false
 
-    @Volatile private var waiting: CountDownLatch? = null
+        override fun onAvailable(n: Network) = mine {
+            network = n
+            atOnce = 0
+            log("On the car's Wi-Fi after ${took()} s.")
+        }
 
-    /** Ends a wait at once: the owner wants something else. */
-    fun stopWaiting() { waiting?.countDown() }
+        // Let go at once: Android then starts from nothing when the car is back.
+        override fun onLost(n: Network) = mine {
+            if (network != n) return@mine
+            log("The car's Wi-Fi is lost.")
+            end()
+        }
 
-    /** Waits for the owner's answer and for the network. */
-    fun join(name: String, password: String) = ask(name, password, LONG_MS) { true } == Answer.ON
+        override fun onUnavailable() = mine {
+            refused = covered && took() < WAIT_MS / 1000 - 2
+            atOnce = if (took() < 3) atOnce + 1 else 0
+            log("Android ended the request after ${took()} s" + if (refused) ", with its window open." else ".")
+            end()
+        }
+
+        private fun took() = (now() - since) / 1000
+
+        /** Android may still have something to say about a request that is over. */
+        private fun mine(what: () -> Unit) = synchronized(lock) { if (request === this) { what(); lock.notifyAll() } }
+    }
+
+    /** One look, without waiting: asks Android when nothing is asked yet. */
+    fun ask(): Answer = synchronized(lock) {
+        val (name, password) = wanted ?: return Answer.FAILED
+        when {
+            network != null -> Answer.ON
+            request != null -> Answer.WAITING
+            refused -> Answer.REFUSED
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || atOnce >= 3 -> Answer.FAILED
+            now() - endedAt < SETTLE_MS -> Answer.WAITING
+            else -> {
+                val wifi = WifiNetworkSpecifier.Builder().setSsid(name).apply { if (password.isNotEmpty()) setWpa2Passphrase(password) }.build()
+                val r = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).setNetworkSpecifier(wifi).build()
+                log("Asked Android for the car's Wi-Fi.")
+                request = Request().also { cm.requestNetwork(r, it, WAIT_MS) }
+                Answer.WAITING
+            }
+        }
+    }
 
     /**
-     * Joins again after a loss, as when the unit restarts: Android does not do
-     * that by itself for a Wi-Fi without internet. Mostly without its window, as
-     * the owner agreed before; [windowOpen] gives them the time if it does come.
+     * Joins it, and waits for that. A request that is under way for the same
+     * Wi-Fi goes on; [known]: a car was on it before, so a Wi-Fi that is not
+     * seen yet is waited for.
      */
-    @Synchronized fun again(windowOpen: () -> Boolean): Answer {
-        val (name, password) = asked ?: return Answer.ON
-        if (network != null) return Answer.ON
-        val a = ask(name, password, SHORT_MS, windowOpen)
-        if (a == Answer.NOT_THERE) asked = name to password
-        return a
-    }
-
-    @Synchronized private fun ask(name: String, password: String, waitMs: Long, longer: () -> Boolean): Answer {
-        release()
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return Answer.REFUSED
-        val wifi = WifiNetworkSpecifier.Builder().setSsid(name).apply { if (password.isNotEmpty()) setWpa2Passphrase(password) }.build()
-        val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).setNetworkSpecifier(wifi).build()
-        val answer = CountDownLatch(1)
-        var refused = false
-        val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(n: Network) { if (callback === this) network = n; answer.countDown() }
-            override fun onLost(n: Network) { if (network == n) network = null }
-            override fun onUnavailable() { refused = true; answer.countDown() }
+    fun join(name: String, password: String, known: Boolean): Answer {
+        synchronized(lock) {
+            if (wanted != name to password || network != null) release()
+            wanted = name to password
+            refused = false
+            atOnce = 0
+            val before = ended // for a new one, one answer is enough: the name or the password may be wrong
+            return waitFor(WAIT_MS.toLong()) { !known && ended > before }
         }
-        waiting = answer
-        callback = cb
-        cm.requestNetwork(request, cb, LONG_MS.toInt())
-        if (!answer.await(waitMs, TimeUnit.MILLISECONDS) && longer()) answer.await(LONG_MS, TimeUnit.MILLISECONDS)
-        waiting = null
-        if (network == null) release() else asked = name to password
-        return if (network != null) Answer.ON else if (refused) Answer.REFUSED else Answer.NOT_THERE
     }
 
-    @Synchronized fun release() {
-        asked = null
+    /** Waits until it is there, or [over] says there is no point. */
+    fun waitFor(ms: Long, over: () -> Boolean = { false }): Answer {
+        val end = now() + ms
+        while (true) synchronized(lock) {
+            if (network == null && over()) return if (refused) Answer.REFUSED else Answer.FAILED
+            val a = ask()
+            val left = end - now()
+            if (a != Answer.WAITING || left <= 0) return a
+            lock.wait(left.coerceAtMost(500))
+        }
+    }
+
+    /** Something is over the app, but the app is not left: Android's window, perhaps. */
+    fun covered(on: Boolean) = synchronized(lock) { request?.covered = on }
+
+    /** Another try after three that ended at once. */
+    fun fresh() = synchronized(lock) { atOnce = 0 }
+
+    /** Starts anew: for a network that is there in name only. */
+    fun drop() = synchronized(lock) { if (request != null) log("Let go of the car's Wi-Fi."); end() }
+
+    /** Lets go of it, and does not want it back. */
+    fun release() = synchronized(lock) { wanted = null; refused = false; drop(); lock.notifyAll() }
+
+    private fun now() = System.nanoTime() / 1_000_000
+
+    private fun end() {
         network = null
-        callback?.let { cb -> callback = null; try { cm.unregisterNetworkCallback(cb) } catch (_: IllegalArgumentException) {} }
+        val r = request ?: return
+        request = null
+        ended++
+        endedAt = now()
+        try { cm.unregisterNetworkCallback(r) } catch (_: IllegalArgumentException) {} // Android did it already
     }
 
-    private companion object { const val LONG_MS = 60_000L; const val SHORT_MS = 20_000L }
+    companion object {
+        /** How long one request may take: a little more than Android's own scans and tries. */
+        private const val WAIT_MS = 60_000
+        /** Between two requests, for Android to take the first one down. */
+        const val SETTLE_MS = 1_500L
+    }
 }

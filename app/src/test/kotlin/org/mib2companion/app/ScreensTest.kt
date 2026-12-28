@@ -175,9 +175,10 @@ class ScreensTest {
         second.dismiss()
         m.carsWifi()
         a.findViewById<View>(R.id.main).performClick()
-        asked().onUnavailable()
+        asked().let { m.watch(false); it.onUnavailable() } // Android's window over the app, and the owner says no
         settle(m)
         assertTrue(org.robolectric.shadows.ShadowDialog.getLatestDialog() === second)
+        assertTrue(org.robolectric.Shadows.shadowOf(cm).networkCallbacks.isEmpty())
         // Another Wi-Fi, joined but without a car, such as the one at home: let go of and forgotten.
         m.keepWifi("Home", "longenough")
         assertTrue(!m.wifiIsCars)
@@ -262,7 +263,7 @@ class ScreensTest {
             for (i in 1..500) { org.robolectric.Shadows.shadowOf(cm).networkCallbacks.firstOrNull()?.let { return it }; Thread.sleep(10) }
             throw AssertionError("Android was not asked")
         }
-        fun look(during: () -> Unit = {}): String { val t = Thread(m::glance).apply { start() }; during(); t.join(5_000); assertTrue("still waiting", !t.isAlive); idle(); return a.text(R.id.homeTitle) }
+        fun look(): String { m.glance(); idle(); return a.text(R.id.homeTitle) }
         fun lose(cb: android.net.ConnectivityManager.NetworkCallback) { there = false; cb.onLost(net); assertEquals("The car's Wi-Fi is gone", look()) }
 
         m.joinCar()
@@ -270,16 +271,69 @@ class ScreensTest {
         settle(m) // the stand-in place has no car to log in to; the look after it does
         assertEquals("Connected to your car", look())
         lose(first)
-        val back = { for (i in 1..500) { if (org.robolectric.Shadows.shadowOf(cm).networkCallbacks.any { it !== first }) break; Thread.sleep(10) }; there = true; asked().onAvailable(net) }
-        assertEquals("Connected to your car", look(back))
+        fun next(old: android.net.ConnectivityManager.NetworkCallback): android.net.ConnectivityManager.NetworkCallback {
+            for (i in 1..500) { m.glance(); idle(); org.robolectric.Shadows.shadowOf(cm).networkCallbacks.firstOrNull { it !== old }?.let { return it }; Thread.sleep(10) }
+            throw AssertionError("not asked again")
+        }
+        val second = next(first)
+        there = true
+        second.onAvailable(net)
+        assertEquals("Connected to your car", look())
+        lose(second)
+
+        // Not seen for a while, or left with the app open: Android says "unavailable", and that is not the owner's no.
+        val third = next(second)
+        third.onUnavailable()
+        assertEquals("The car's Wi-Fi is gone", look())
+        val fourth = next(third)
+        m.watch(false); m.left() // back to the phone's home screen
+        fourth.onUnavailable()
+        val fifth = next(fourth)
+
+        // A tap joins the request that is under way, and does not start Android from the beginning.
+        m.joinCar()
+        Thread.sleep(300)
+        assertTrue("asked anew", asked() === fifth)
+        there = true
+        fifth.onAvailable(net)
+        settle(m)
+        assertEquals("Connected to your car", look())
+
+        // On its Wi-Fi in name only: started anew after some looks.
+        there = false
+        for (i in 1..8) look()
+        assertTrue("held on to a dead network", org.robolectric.Shadows.shadowOf(cm).networkCallbacks.none { it === fifth })
 
         // Refused in Android's window: not asked again.
-        val second = asked()
-        lose(second)
-        look { for (i in 1..500) { if (org.robolectric.Shadows.shadowOf(cm).networkCallbacks.any { it !== second }) break; Thread.sleep(10) }; asked().onUnavailable() }
-        look()
+        val sixth = next(fifth)
+        m.watch(false)
+        sixth.onUnavailable()
+        look(); look()
         assertTrue(org.robolectric.Shadows.shadowOf(cm).networkCallbacks.isEmpty())
         assertTrue(a.text(R.id.homeTitle) != "The car's Wi-Fi is gone")
+        assertTrue(m.connections, "Connect was tapped." in m.connections && "lost" in m.connections && "Audi_Test" !in m.connections && "longenough" !in m.connections)
+    }
+
+    /** Joined in the phone's settings while the app still waits for it: found all the same. */
+    @Test fun theCarIsFoundTheOtherWayToo() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val m = androidx.lifecycle.ViewModelProvider(a)[MainModel::class.java]
+        m.watch(false)
+        m.skipSetup()
+        m.keepWifi("Audi_Test", "longenough")
+        m.carsWifi()
+        val cm = a.getSystemService(android.net.ConnectivityManager::class.java)
+        var there = false
+        m.eyes = MainModel.Eyes({ Place("10.0.0.1") { null }.takeIf { there } }, { there }, { there }, { old })
+        m.joinCar()
+        val net = org.robolectric.shadows.ShadowNetwork.newInstance(7)
+        for (i in 1..500) { if (org.robolectric.Shadows.shadowOf(cm).networkCallbacks.isNotEmpty()) break; Thread.sleep(10) }
+        org.robolectric.Shadows.shadowOf(cm).networkCallbacks.first().let { it.onAvailable(net); settle(m); it.onLost(net) }
+        there = true
+        m.glance()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals("Connected to your car", a.text(R.id.homeTitle))
+        assertTrue(org.robolectric.Shadows.shadowOf(cm).networkCallbacks.isEmpty())
     }
 
     private fun dialog() = org.robolectric.shadows.ShadowDialog.getLatestDialog() as android.app.Dialog

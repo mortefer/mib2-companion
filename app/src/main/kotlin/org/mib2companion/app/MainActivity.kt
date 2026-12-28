@@ -136,6 +136,11 @@ class MainActivity : ComponentActivity() {
         model.watch(false)
     }
 
+    override fun onStop() {
+        super.onStop()
+        model.left()
+    }
+
     /** From a screenshot back to the choice: the other screen is often next. */
     private fun leaveRun() = model.show(if (model.state.value!!.task.picture) Screen.SHOT else Screen.HOME)
 
@@ -175,6 +180,7 @@ class MainActivity : ComponentActivity() {
             R.string.menu_address to ::askAddress,
             (R.string.restart to ::askRestart).takeIf { model.state.value!!.car != null },
             R.string.menu_setup to { model.show(Screen.SETUP) },
+            R.string.menu_history to ::connections,
             R.string.menu_uninstall to { ask(getString(R.string.uninstall_question), R.string.uninstall_warning, R.string.uninstall, model::uninstall) },
             R.string.menu_licences to ::licences,
         )
@@ -185,6 +191,17 @@ class MainActivity : ComponentActivity() {
     private fun askInstall() = ask(getString(R.string.install_question, model.state.value!!.build), R.string.install_warning, R.string.install_now, model::install)
 
     private fun askRestart() = ask(getString(R.string.restart_question), R.string.restart_warning, R.string.restart_now, model::restart)
+
+    /** For when connecting does not work: what happened, to read or to send. */
+    private fun connections() {
+        val text = model.connections.trimEnd()
+        val d = MaterialAlertDialogBuilder(this).setTitle(R.string.menu_history).setMessage(text.ifEmpty { getString(R.string.history_empty) })
+            .setNegativeButton(R.string.done, null)
+        if (text.isNotEmpty()) d.setPositiveButton(R.string.copy) { _, _ ->
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(getString(R.string.menu_history), text))
+        }
+        d.show()
+    }
 
     private fun licences() {
         val text = assets.open("licences.txt").bufferedReader().use { it.readText() }

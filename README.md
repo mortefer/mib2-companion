@@ -50,8 +50,10 @@ it on your own car only.
 only this app, so the rest of the phone should keep its mobile data. The list
 is Android's own and needs Location switched on; the app does not get your
 location. Once the car was found, one tap is enough. While the app is open, it
-tries to connect again after the car's unit restarts (not tried in a car yet).
-To choose another Wi-Fi: ⋮ > **Car's Wi-Fi**.
+keeps trying to connect again, as when you come back to the car or its unit
+restarts (better from app 0.8.1, not tried in a car yet). To choose another Wi-Fi:
+⋮ > **Car's Wi-Fi**. If connecting does not work: ⋮ > **Connection history** shows
+what happened, with a button to copy it.
 
 **Or as before:** join the car's Wi-Fi in the phone's settings. The app finds the
 car by itself, or tap **Find car**. That Wi-Fi has no internet, so Android may ask

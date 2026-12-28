@@ -168,7 +168,18 @@ card nor ClusterMap in the car. The picture is in the unit's `/tmp` until it is 
 - While the app is open it looks for the car every 5 seconds (`MainModel.glance`),
   by its greeting, with a login only when the car is back. Android does not
   rejoin a Wi-Fi without internet, so the app asks again for one it joined
-  itself, for about five minutes. Tested with an imitated Wi-Fi only.
+  itself, as long as it is open. Tested with an imitated Wi-Fi only.
+- Android ends such a request with the same `onUnavailable` for everything
+  (`WifiNetworkFactory.java`): the owner's no, a Wi-Fi not seen in about four
+  scans (some 40 seconds), a connection that failed four times, the phone's Wi-Fi
+  being off, the app being in the background. Up to 0.8.0 the app took all of them
+  for the owner's no and gave up, and a tap or its own 20-second limit threw away
+  the request that was under way, with its scans. From 0.8.1 there is one request
+  at a time, a tap joins it, and only an end with Android's window open counts as
+  a no. The network is let go as soon as it is lost, so that coming back starts
+  from nothing, as after a restart of the app.
+- **Connection history** (`History.kt`) keeps the last events in
+  `files/connection.txt`: no Wi-Fi name, password or key.
 - `SSH in the car` in the app links to the MIB2 Toolbox and its SSH-Login page.
 - The installer runs on its own in the car, as `sh -c '...' &`. With
   `( ... ) &` the unit's shell keeps the connection open until the end.
