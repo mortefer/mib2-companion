@@ -102,7 +102,7 @@ you have to let the phone in again.
 | Install, restart | works, app 0.4 (over an earlier version, see below) | works (over an earlier version, see below) |
 | Status, Get logs | work, app 0.6 | |
 | Cockpit settings, switches | work, app 0.8 | |
-| Cockpit settings, place and size | not yet, only against a stand-in car | |
+| Cockpit settings, place and size | works, app 0.8 | |
 | Restart the car's unit | works, app 0.8 | |
 | Screenshot, cluster map | works, app 0.7 (Android Auto by cable) | |
 | Screenshot, centre screen | works, app 0.7 (the car's own screens) | |

@@ -2,8 +2,8 @@
 
 Approved 2026-12-27 and built in 0.8.0, with one change asked for the same
 day: nothing is a fixed list, the app reads the menu of the build in the car.
-The switches work in a real car (an A6 C7.5, 0.8.0-test3, 2026-12-27).
-**Place and size** was only tried against the stand-in car.
+The switches (0.8.0-test3, 2026-12-27) and **Place and size** (0.8.0,
+2026-12-28) work in a real car, an A6 C7.5.
 
 ## Goal
 
