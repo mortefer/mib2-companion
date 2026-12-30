@@ -24,4 +24,4 @@ docker run -d --name testcar --platform linux/amd64 --cap-add SYS_ADMIN --securi
     -v "$AUDI/unit_sim_units/$TRAIN":/unit:ro -v "$PRJ/tests/unit_sim":/unitsim:ro -v "$HERE/start.sh":/start.sh:ro \
     testcar:1 sh /start.sh >/dev/null
 i=0; until (sleep 1 | nc 127.0.0.1 2222) 2>/dev/null | grep -q '^SSH-'; do i=$((i+1)); [ $i -lt 40 ] && docker ps -q -f name=testcar | grep -q . || { docker logs testcar; exit 1; }; done
-cd "$HERE/.." && CAR_PORT=2222 CAR_KEY="$T/key" CAR_ZIP="$ZIP" CAR_DIR="$T" gradle --console=plain :core:test --rerun ${TESTS:+--tests "$TESTS"}
+cd "$HERE/.." && CAR_PORT=2222 CAR_KEY="$T/key" CAR_ZIP="$ZIP" CAR_DIR="$T" CAR_RESKIN="$(ls "$AUDI"/mmi-reskin/out/*.zip 2>/dev/null | tail -1)" gradle --console=plain :core:test --rerun ${TESTS:+--tests "$TESTS"}

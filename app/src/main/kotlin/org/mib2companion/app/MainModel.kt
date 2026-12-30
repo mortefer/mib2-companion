@@ -18,12 +18,15 @@ import org.mib2companion.core.Car
 import org.mib2companion.core.ClusterMap
 import org.mib2companion.core.Cockpit
 import org.mib2companion.core.Entry
+import org.mib2companion.core.Found
 import org.mib2companion.core.Gaps
 import org.mib2companion.core.Item
 import org.mib2companion.core.KeyRefused
 import org.mib2companion.core.NotTheCar
 import org.mib2companion.core.PhoneKey
 import org.mib2companion.core.Problem
+import org.mib2companion.core.Reskin
+import org.mib2companion.core.ReskinBuild
 import org.mib2companion.core.Screens
 import org.mib2companion.core.SdPackage
 import org.mib2companion.core.Tile
@@ -36,11 +39,28 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 enum class Screen { SETUP, CARD_GUIDE, DEVICE_GUIDE, SSH_GUIDE, HOME, SHOT, TUNE, PLACE, RUN }
 
+/** The software Home is about: that of the zip chosen last. */
+enum class Kind { MAP, RESKIN }
+
 /** Why there is no car. */
 enum class Trouble(@StringRes val title: Int, @StringRes val text: Int) {
     NO_WIFI(R.string.home_no_wifi, R.string.home_no_wifi_text),
+    /** Another SSH server is there, such as a home router's. */
     OTHER_WIFI(R.string.home_other_wifi, R.string.home_other_wifi_text),
-    REFUSED(R.string.home_refused, R.string.home_refused_text),
+    /** Something is there, without SSH: the car before the Toolbox's SSH, or another Wi-Fi. */
+    NO_SSH(R.string.home_no_ssh, R.string.home_no_ssh_text),
+    NO_ANSWER(R.string.home_no_answer, R.string.home_no_answer_text),
+    REFUSED(R.string.home_refused, R.string.home_refused_text);
+
+    /** On a Wi-Fi, but the car was not found there. */
+    val notThere get() = this == OTHER_WIFI || this == NO_SSH || this == NO_ANSWER
+}
+
+private val NotHere.trouble get() = when {
+    !onWifi -> Trouble.NO_WIFI
+    seen == Found.OTHER -> Trouble.OTHER_WIFI
+    seen == Found.NOTHING -> Trouble.NO_ANSWER
+    else -> Trouble.NO_SSH
 }
 
 enum class Task(@StringRes val first: Int, @StringRes val done: Int, @StringRes val doneText: Int) {
@@ -49,11 +69,20 @@ enum class Task(@StringRes val first: Int, @StringRes val done: Int, @StringRes 
     LOGS(R.string.step_start, R.string.done_logs, R.string.done_logs_text),
     STATUS(R.string.step_status, R.string.done_status, 0),
     CENTRE(R.string.step_shot, R.string.shot_centre, R.string.done_shot_text),
-    CLUSTER(R.string.step_shot, R.string.shot_cluster, R.string.done_shot_text);
+    CLUSTER(R.string.step_shot, R.string.shot_cluster, R.string.done_shot_text),
+    RESKIN_IN(R.string.step_start, R.string.done_install, R.string.reskin_in_text),
+    RESKIN_OUT(R.string.step_start, R.string.done_uninstall, R.string.reskin_out_text),
+    TEST(R.string.step_start, R.string.done_test, 0),
+    TEST_SMOOTH(R.string.step_start, R.string.done_test, 0),
+    STOP(R.string.step_start, R.string.done_stop, R.string.done_stop_text),
+    RESKIN_LOGS(R.string.step_start, R.string.done_logs, R.string.done_logs_text);
 
     val picture get() = this == CENTRE || this == CLUSTER
     /** What it changed counts after a restart of the unit. */
     val restarts get() = this == INSTALL || this == UNINSTALL
+    val test get() = this == TEST || this == TEST_SMOOTH
+    /** Its text from the car is the answer. */
+    val reads get() = this == STATUS
 }
 
 data class State(
@@ -65,6 +94,10 @@ data class State(
     val joining: Boolean = false,
     /** The car's Wi-Fi is lost, and the app is joining it again by itself. */
     val returning: Boolean = false,
+    /** Something comes from GitHub: what, in words. */
+    val fetching: String? = null,
+    /** GitHub's releases, for the owner to choose one. */
+    val releases: List<Release>? = null,
     /** The unit was told to restart, and has not been seen since. */
     val restarting: Boolean = false,
     /** The Wi-Fi the owner chose had no car on it: the list opens again. */
@@ -74,6 +107,11 @@ data class State(
     val trouble: Trouble? = null,
     /** The version of the build kept on this phone. */
     val build: String? = null,
+    val kind: Kind = Kind.MAP,
+    /** The version of the MMI-Reskin kept on this phone. */
+    val reskin: String? = null,
+    /** Stop was tapped while the 3D test runs. */
+    val stopping: Boolean = false,
     /** What went wrong, or was done, on the current screen. */
     val note: String? = null,
     val task: Task = Task.INSTALL,
@@ -102,9 +140,12 @@ val State.canTune get() = car != null && (car.menu || car.installed && car.versi
 class MainModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("app", 0)
     private val keptBuild = File(app.filesDir, "build.zip")
+    private val keptReskin = File(app.filesDir, "reskin.zip")
     private var now = State(
         screen = if (prefs.getBoolean("setupDone", false)) Screen.HOME else Screen.SETUP,
         build = prefs.getString("build", null).takeIf { keptBuild.exists() },
+        reskin = prefs.getString("reskin", null).takeIf { keptReskin.exists() },
+        kind = if (prefs.getBoolean("showsReskin", false) && keptReskin.exists()) Kind.RESKIN else Kind.MAP,
     )
     val state = MutableLiveData(now)
     private var place: Place? = null
@@ -119,6 +160,14 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     private val history = History(File(app.filesDir, "connection.txt"))
     /** What happened to the connection, newest last. */
     val connections: String get() = history.text
+    /** This app's version, as Android knows it. */
+    val version: String = app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty()
+    init { history.add("App $version started, Android ${android.os.Build.VERSION.RELEASE}.") }
+
+    /** What the addresses said last: only news goes into the history, not every look. */
+    private val said = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private fun looked(where: String, what: String) { if (said.put(where, what) != what) history.add("$where: $what") }
+
     private val carWifi = CarWifi(app, history::add)
 
     /** Name and password of the car's Wi-Fi, as typed by the owner; they stay on this phone. */
@@ -170,7 +219,7 @@ class MainModel(app: Application) : AndroidViewModel(app) {
             } catch (e: NotTheCar) {
                 noCar(Trouble.OTHER_WIFI)
             } catch (e: NotHere) {
-                noCar(if (e.onWifi) Trouble.OTHER_WIFI else Trouble.NO_WIFI)
+                noCar(e.trouble)
             } catch (e: Problem) {
                 e.message
             } catch (e: Exception) {
@@ -178,7 +227,7 @@ class MainModel(app: Application) : AndroidViewModel(app) {
             }
             // Not there yet, and not refused: the looks go on trying.
             val on = carWifi.gone
-            set { (if (problem == null) this else copy(note = problem).failed()).copy(busy = false, joining = false, progress = null, returning = on && car == null) }
+            set { (if (problem == null) this else copy(note = problem).failed()).copy(busy = false, joining = false, fetching = null, progress = null, returning = on && car == null) }
         }
     }
 
@@ -203,13 +252,14 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     private fun find(waitMs: Long = 0) {
         val end = System.nanoTime() + waitMs * 1_000_000
         var p: Place? = null
-        while (p == null) p = try {
-            finder().find(address)
-        } catch (e: NotHere) {
-            if (System.nanoTime() > end) throw e
-            Thread.sleep(1_000)
-            null
+        said.clear() // asked for: the history gets it all once more
+        while (p == null) {
+            // The long search only when the wait is over: the car is mostly the gateway.
+            val over = System.nanoTime() >= end
+            p = try { finder().find(address, lastHost, wide = over) } catch (e: NotHere) { if (over) throw e else null }
+            if (p == null) Thread.sleep(1_000)
         }
+        lastHost = p.host
         place = p
         set { copy(host = p.host) }
         refresh()
@@ -225,8 +275,13 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     /** The three questions of [glance]; a test answers them itself. */
     internal class Eyes(val near: () -> Place?, val answers: (Place) -> Boolean, val onWifi: () -> Boolean, val info: () -> ClusterMap.Info, val now: () -> Long = android.os.SystemClock::elapsedRealtime)
 
-    private fun finder() = Finder(getApplication()) { carWifi.network }
-    internal var eyes = Eyes({ finder().near(address) }, { p -> Car.answers(p.host, open = p::socket) }, { finder().onWifi }, { map().info() })
+    /** Where the car was last: a guest on some Wi-Fi is not at the gateway. */
+    private var lastHost: String
+        get() = prefs.getString("lastHost", "")!!
+        set(v) = prefs.edit().putString("lastHost", v).apply()
+
+    private fun finder() = Finder(getApplication(), { carWifi.network }, ::looked)
+    internal var eyes = Eyes({ finder().near(address, lastHost) }, { p -> Car.answers(p.host, open = p::socket) }, { finder().onWifi }, { map().info() })
 
     private val looking = AtomicBoolean()
     /** The app is on screen, with no window of Android over it. */
@@ -285,7 +340,7 @@ class MainModel(app: Application) : AndroidViewModel(app) {
             if (!eyes.onWifi()) return // else the owner may have joined it in the phone's settings
         }
         if (s.trouble == Trouble.NO_WIFI && eyes.onWifi()) tell { copy(trouble = null) }
-        else if ((s.trouble == null && s.note == null && !s.returning || s.trouble == Trouble.OTHER_WIFI) && !eyes.onWifi()) tell { copy(trouble = Trouble.NO_WIFI) }
+        else if ((s.trouble == null && s.note == null && !s.returning || s.trouble?.notThere == true) && !eyes.onWifi()) tell { copy(trouble = Trouble.NO_WIFI) }
         place = eyes.near()
         if (place == null) {
             // On its Wi-Fi in name only, or the unit restarted: start anew.
@@ -358,7 +413,7 @@ class MainModel(app: Application) : AndroidViewModel(app) {
 
     /** A task in the car, on the progress screen; finds the car first when that was not done yet. */
     private fun run(task: Task, job: (ClusterMap) -> Unit) =
-        work({ copy(screen = Screen.RUN, task = task, step = null, progress = null, failed = false, output = "", details = false, file = null, saved = null) }, { copy(failed = true) }) {
+        work({ copy(screen = Screen.RUN, task = task, step = null, progress = null, failed = false, output = "", details = false, file = null, saved = null, stopping = false) }, { copy(failed = true) }) {
             if (place == null) find()
             job(map())
         }
@@ -371,6 +426,47 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun uninstall() = run(Task.UNINSTALL) { if (!it.uninstall(kept())) throw Problem(str(R.string.run_failed)); refreshQuietly() }
+
+    private fun reskin() = Reskin(::connect, ::say, { s -> set { copy(step = s, progress = null) } }) { done, all -> set { copy(progress = done to all) } }
+
+    fun reskinIn() = run(Task.RESKIN_IN) {
+        if (!keptReskin.exists()) throw Problem(str(R.string.home_no_build))
+        reskin().install(ReskinBuild.from(keptReskin.inputStream().use(Build::unzip)))
+        refreshQuietly()
+    }
+
+    fun reskinOut() = run(Task.RESKIN_OUT) { reskin().uninstall(); refreshQuietly() }
+
+    fun test(smooth: Boolean) = run(if (smooth) Task.TEST_SMOOTH else Task.TEST) { tested(reskin().test(smooth)) }
+
+    fun reskinLogs() = run(Task.RESKIN_LOGS) {
+        val f = fresh("mmi-reskin-logs", "yyyyMMdd-HHmm", "zip")
+        val n = f.outputStream().use { reskin().logs(it) }
+        say("$n files from the car.")
+        set { copy(file = f) }
+    }
+
+    private fun tested(result: List<String>) {
+        val ran = Reskin.ok(result) || Reskin.stopped(result)
+        if (!ran && now.task.test) throw Problem(str(R.string.test_failed))
+        val f = fresh("mmi-reskin-test", "yyyyMMdd-HHmm", "txt").apply { writeText(result.joinToString("\n", postfix = "\n")) }
+        set { copy(file = f.takeIf { result.size > 1 }, note = (listOfNotNull(str(R.string.test_stopped).takeIf { Reskin.stopped(result) }) + Reskin.summary(result)).joinToString("\n").ifEmpty { null }) }
+    }
+
+    /** From Home, also when the app was closed meanwhile. */
+    fun stopTest() = run(Task.STOP) { reskin().stop() }
+
+    /** While [test] waits for the result: on a thread of its own, and [test] then sees the end. */
+    fun stopNow() {
+        if (now.stopping || !now.busy || !now.task.test) return
+        set { copy(stopping = true) }
+        Thread {
+            try { reskin().stop() } catch (e: Exception) { say(e.message.orEmpty()); set { copy(stopping = false) } }
+        }.start()
+    }
+
+    /** Home shows the other software that is kept here. */
+    fun switchTo(kind: Kind) { prefs.edit().putBoolean("showsReskin", kind == Kind.RESKIN).apply(); set { if (busy) this else copy(kind = kind, note = null) } }
 
     private var restartedAt = 0L
 
@@ -542,27 +638,53 @@ class MainModel(app: Application) : AndroidViewModel(app) {
         val r = getApplication<Application>().contentResolver
         val v = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, f.name)
-            put(MediaStore.MediaColumns.MIME_TYPE, if (picture) "image/png" else "application/zip")
+            put(MediaStore.MediaColumns.MIME_TYPE, if (picture) "image/png" else if (f.extension == "txt") "text/plain" else "application/zip")
             put(MediaStore.MediaColumns.RELATIVE_PATH, if (picture) "Pictures/MIB2 Companion" else "Download")
         }
         val uri = r.insert(if (picture) MediaStore.Images.Media.EXTERNAL_CONTENT_URI else MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: throw java.io.IOException()
         try { write(f, uri) } catch (e: Exception) { r.delete(uri, null, null); throw e }
     }
 
-    fun again() = when (now.task) { Task.INSTALL -> install(); Task.UNINSTALL -> uninstall(); Task.LOGS -> logs(); Task.STATUS -> status(); Task.CENTRE, Task.CLUSTER -> shot(now.task) }
+    fun again() = when (now.task) { Task.INSTALL -> install(); Task.UNINSTALL -> uninstall(); Task.LOGS -> logs(); Task.STATUS -> status(); Task.CENTRE, Task.CLUSTER -> shot(now.task)
+        Task.RESKIN_IN -> reskinIn(); Task.RESKIN_OUT -> reskinOut(); Task.TEST -> test(false); Task.TEST_SMOOTH -> test(true); Task.STOP -> stopTest(); Task.RESKIN_LOGS -> reskinLogs() }
 
     /** The task itself worked: losing the Wi-Fi right after it must not call it failed. */
     private fun refreshQuietly() = try { refresh() } catch (_: Exception) { set { copy(car = null) } }
 
-    /** Checks a build and keeps a copy: it is chosen at home, and the file may be gone at the car. */
+    /** Checks a build and keeps a copy: it is chosen at home, and the file may be gone at the car. What is in the zip decides which software it is. */
     fun openBuild(uri: Uri) = work({ copy(screen = Screen.HOME) }) {
         val fresh = File(keptBuild.path + ".new")
         getApplication<Application>().contentResolver.openInputStream(uri)?.use { i -> fresh.outputStream().use { i.copyTo(it) } }
             ?: throw Problem("Could not open this file.")
-        val b = try { fresh.inputStream().use(Build::read) } catch (e: Problem) { fresh.delete(); throw e }
-        if (!fresh.renameTo(keptBuild)) throw Problem("Could not keep a copy of the build. Is the phone full?")
-        prefs.edit().putString("build", b.version).apply()
-        set { copy(build = b.version) }
+        keep(fresh)
+    }
+
+    /** ClusterMap's releases; the owner then chooses one. */
+    fun askReleases() = work({ copy(screen = Screen.HOME, trouble = null, fetching = str(R.string.fetch_list)) }) {
+        val all = Releases.list()
+        if (all.isEmpty()) throw Problem(str(R.string.no_releases))
+        set { copy(releases = all) }
+    }
+
+    fun releasesSeen() = set { copy(releases = null) }
+
+    fun download(r: Release) = work({ copy(screen = Screen.HOME, trouble = null, fetching = r.tag) }) {
+        val fresh = File(keptBuild.path + ".new")
+        try { Releases.fetch(r, fresh) { p -> if (now.progress?.first != p) set { copy(progress = p to 100) } } } catch (e: Exception) { fresh.delete(); throw e }
+        keep(fresh)
+        set { copy(note = str(R.string.fetched)) }
+    }
+
+    /** [fresh] becomes the build on this phone, if it is one. */
+    private fun keep(fresh: File) {
+        val (kind, version) = try {
+            val all = fresh.inputStream().use(Build::unzip)
+            if (ReskinBuild.fits(all)) Kind.RESKIN to ReskinBuild.from(all).version else Kind.MAP to Build.from(all).version
+        } catch (e: Problem) { fresh.delete(); throw e }
+        val reskin = kind == Kind.RESKIN
+        if (!fresh.renameTo(if (reskin) keptReskin else keptBuild)) throw Problem("Could not keep a copy of the build. Is the phone full?")
+        prefs.edit().putString(if (reskin) "reskin" else "build", version).putBoolean("showsReskin", reskin).apply()
+        set { if (reskin) copy(reskin = version, kind = kind) else copy(build = version, kind = kind) }
     }
 
     private fun cardFiles() = SdPackage.files(getApplication<Application>().assets.open("add-ssh-key.zip"), key)

@@ -101,4 +101,18 @@ class OfflineTest {
         assertEquals(null, Cockpit.box("800 298 1"))
         assertEquals(Gaps.OWN, Gaps.parse("-1 -1 -1 -1 0\n"))
     }
+
+    /** Why an address is not the car: that goes into the connection history. */
+    @Test fun whatAnAddressSays() {
+        fun serve(hello: String?) = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).also { s ->
+            kotlin.concurrent.thread(isDaemon = true) { s.accept().use { c -> hello?.let { c.getOutputStream().write(it.toByteArray()) } } }
+        }
+        fun look(hello: String?) = serve(hello).use { Car.look("127.0.0.1", it.localPort) }
+        look("SSH-2.0-OpenSSH_5.2 QNX_Secure_Shell-20090621\r\n").let { assertEquals(Found.CAR, it.what) }
+        look("SSH-2.0-dropbear\r\n").let { assertEquals(Found.OTHER to "SSH-2.0-dropbear", it.what to it.detail) }
+        assertEquals(Found.SILENT, look(null).what)
+        val free = java.net.ServerSocket(0).use { it.localPort }
+        assertEquals(Found.REFUSED, Car.look("127.0.0.1", free).what)
+        Car.look("127.0.0.1", 1) { throw java.io.IOException("bind failed from /192.168.1.5: EPERM (not permitted)") }.let { assertEquals(Found.NOTHING to "EPERM", it.what to it.detail) }
+    }
 }

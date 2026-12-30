@@ -45,6 +45,7 @@ import org.mib2companion.core.Cockpit
 import org.mib2companion.core.Entry
 import org.mib2companion.core.Gaps
 import org.mib2companion.core.Item
+import org.mib2companion.core.Reskin
 import org.mib2companion.core.Tile
 
 class MainActivity : ComponentActivity() {
@@ -90,8 +91,6 @@ class MainActivity : ComponentActivity() {
         ui.cardFind.setOnClickListener { model.findCar() }
         ui.deviceFind.setOnClickListener { model.findCar() }
         ui.factPhoneRow.setOnClickListener { chooseBuild() }
-        ui.logs.setOnClickListener { model.logs() }
-        ui.status.setOnClickListener { model.status() }
         ui.shot.setOnClickListener { model.show(Screen.SHOT) }
         ui.tuneOpen.setOnClickListener { model.tune() }
         ui.tuneBack.setOnClickListener { leaveTune() }
@@ -171,7 +170,23 @@ class MainActivity : ComponentActivity() {
         if (uri?.scheme == "content") model.openBuild(uri)
     }
 
-    private fun chooseBuild() = pickBuild.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+    /** With both kinds kept here, a tap also switches between them. */
+    private fun chooseBuild() {
+        val s = model.state.value!!
+        val kept = if (s.build == null || s.reskin == null) emptyList() else listOf<Pair<String, () -> Unit>>(
+            getString(R.string.kept_map, s.build) to { model.switchTo(Kind.MAP) }, getString(R.string.kept_reskin, s.reskin) to { model.switchTo(Kind.RESKIN) })
+        val items = kept + listOf(getString(R.string.from_github) to model::askReleases, getString(R.string.from_file) to ::pickFile)
+        MaterialAlertDialogBuilder(this).setTitle(R.string.fact_phone)
+            .setItems(items.map { it.first }.toTypedArray()) { _, i -> items[i].second() }.setNegativeButton(R.string.cancel, null).show()
+    }
+
+    private fun chooseRelease(all: List<Release>) {
+        val names = all.map { if (it.beta) getString(R.string.beta, it.tag) else it.tag }.toTypedArray()
+        MaterialAlertDialogBuilder(this).setTitle(R.string.releases_title)
+            .setItems(names) { _, i -> model.download(all[i]) }.setNegativeButton(R.string.cancel, null).show()
+    }
+
+    private fun pickFile() = pickBuild.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
 
     private fun menu() = PopupMenu(this, ui.more).apply {
         val items = listOfNotNull<Pair<Int, () -> Unit>>(
@@ -181,14 +196,20 @@ class MainActivity : ComponentActivity() {
             (R.string.restart to ::askRestart).takeIf { model.state.value!!.car != null },
             R.string.menu_setup to { model.show(Screen.SETUP) },
             R.string.menu_history to ::connections,
+            // Whatever Home shows: what is in the car can always be taken off.
+            (R.string.menu_reskin_out to { ask(getString(R.string.reskin_out_question), R.string.reskin_out_warning, R.string.uninstall, model::reskinOut) })
+                .takeIf { model.state.value!!.let { it.car?.reskin != null || it.car != null && it.kind == Kind.RESKIN } },
             R.string.menu_uninstall to { ask(getString(R.string.uninstall_question), R.string.uninstall_warning, R.string.uninstall, model::uninstall) },
             R.string.menu_licences to ::licences,
         )
         items.forEachIndexed { i, (t, _) -> menu.add(0, i, i, t) }
+        menu.add(0, items.size, items.size, getString(R.string.menu_version, model.version)).isEnabled = false // only to read
         setOnMenuItemClickListener { items[it.itemId].second(); true }
     }.show()
 
     private fun askInstall() = ask(getString(R.string.install_question, model.state.value!!.build), R.string.install_warning, R.string.install_now, model::install)
+
+    private fun askReskin() = ask(getString(R.string.install_question, getString(R.string.kept_reskin, model.state.value!!.reskin)), R.string.install_warning, R.string.install_now, model::reskinIn)
 
     private fun askRestart() = ask(getString(R.string.restart_question), R.string.restart_warning, R.string.restart_now, model::restart)
 
@@ -277,6 +298,11 @@ class MainActivity : ComponentActivity() {
             chooseWifi()
             return
         }
+        if (s.releases != null && !s.busy) {
+            model.releasesSeen()
+            chooseRelease(s.releases)
+            return
+        }
         val screens = mapOf(Screen.HOME to ui.home, Screen.SETUP to ui.setup, Screen.CARD_GUIDE to ui.cardGuide, Screen.DEVICE_GUIDE to ui.deviceGuide, Screen.SSH_GUIDE to ui.sshGuide, Screen.SHOT to ui.shotPage, Screen.TUNE to ui.tune, Screen.PLACE to ui.placing, Screen.RUN to ui.run)
         screens.forEach { (k, v) ->
             if (k == s.screen && !v.isVisible) v.scrollTo(0, 0)
@@ -299,10 +325,12 @@ class MainActivity : ComponentActivity() {
 
     private fun home(s: State) {
         val car = s.car
-        val same = car != null && s.build != null && s.build == car.version
+        val reskin = s.kind == Kind.RESKIN
+        val same = if (reskin) car?.reskin != null && car.reskin == s.reskin else car != null && s.build != null && s.build == car.version
         val title: Int; val text: Int; val button: Int; val act: () -> Unit
         when {
             s.joining -> { title = R.string.home_joining; text = R.string.home_joining_text; button = R.string.find_car; act = {} }
+            s.fetching != null -> { title = R.string.home_fetching; text = R.string.home_fetching_text; button = R.string.find_car; act = {} }
             s.busy -> { title = R.string.home_looking; text = R.string.home_looking_text; button = R.string.find_car; act = {} }
             s.restarting && s.trouble != Trouble.REFUSED -> { title = R.string.home_restarting; text = R.string.home_restarting_text; button = R.string.wifi_settings; act = ::wifiSettings }
             s.returning -> { title = R.string.home_returning; text = R.string.home_returning_text; button = R.string.wifi_settings; act = ::wifiSettings }
@@ -312,6 +340,12 @@ class MainActivity : ComponentActivity() {
                 else { button = R.string.wifi_settings; act = ::wifiSettings }
             }
             car == null -> { title = R.string.home_away; text = R.string.home_away_text; button = R.string.find_car; act = model::findCar }
+            reskin -> {
+                title = R.string.home_connected
+                text = if (same) R.string.reskin_same else R.string.home_ready
+                button = if (same) R.string.test_run else if (car.reskin != null) R.string.reskin_update else R.string.reskin_install
+                act = if (same) ({ model.test(false) }) else ::askReskin
+            }
             car.due -> { title = R.string.home_connected; text = R.string.due; button = R.string.restart; act = ::askRestart }
             s.build == null -> { title = R.string.home_connected; text = R.string.home_no_build; button = R.string.choose_build; act = ::chooseBuild }
             else -> {
@@ -322,38 +356,44 @@ class MainActivity : ComponentActivity() {
             }
         }
         ui.homeTitle.setText(title)
-        ui.homeText.text = s.note.takeIf { s.trouble == null && !s.busy && !s.restarting } ?: if (s.joining) getString(text, model.wifiName) else getString(text)
+        ui.homeText.text = s.note.takeIf { s.trouble == null && !s.busy && !s.restarting } ?: if (s.joining) getString(text, model.wifiName) else if (s.fetching != null) s.progress?.let { getString(text, s.fetching, it.first) } ?: s.fetching else getString(text)
         // Without the car the app's own way in comes first; the phone's settings are the second one.
         val join = canJoin && car == null && s.trouble != Trouble.REFUSED
         ui.main.setText(if (join) R.string.join else button)
         ui.main.setOnClickListener { if (!join) act() else if (model.wifiIsCars) model.joinCar() else chooseWifi() }
         // While a restart is due it comes first, and another build can still be installed.
-        val other = !join && car?.due == true && s.build != null
-        ui.second.isVisible = (join || other) && !s.busy
-        ui.second.setText(if (!other) button else if (same) R.string.install_again else if (car.installed) R.string.update else R.string.install)
-        ui.second.setOnClickListener { if (other) askInstall() else act() }
+        val other = !join && !reskin && car?.due == true && s.build != null
+        val smooth = reskin && same
+        ui.second.isVisible = (join || other || smooth) && !s.busy
+        ui.second.setText(if (smooth) R.string.test_smooth else if (!other) button else if (same) R.string.install_again else if (car.installed) R.string.update else R.string.install)
+        ui.second.setOnClickListener { if (smooth) model.test(true) else if (other) askInstall() else act() }
         ui.factCar.text = when {
             car == null -> getString(R.string.not_checked)
+            reskin -> car.reskin?.let { if (it == Reskin.DAMAGED) getString(R.string.reskin_damaged) else getString(R.string.kept_reskin, it) } ?: getString(R.string.no_reskin)
             !car.installed -> getString(R.string.not_installed)
             else -> car.version ?: getString(R.string.installed_unknown)
         }
-        ui.factPhone.text = s.build ?: getString(R.string.choose_build)
-        ui.change.isVisible = s.build != null
+        ui.factPhone.text = if (reskin) getString(R.string.kept_reskin, s.reskin) else s.build ?: getString(R.string.choose_build)
+        ui.change.isVisible = reskin || s.build != null
         for (b in listOf(ui.main, ui.more, ui.factPhoneRow)) b.isEnabled = !s.busy
-        val lost = !s.busy && (s.trouble == Trouble.NO_WIFI || s.trouble == Trouble.OTHER_WIFI)
+        val lost = !s.busy && (s.trouble == Trouble.NO_WIFI || s.trouble?.notThere == true)
         // What needs the car shows only with the car.
-        ui.carRow.isVisible = car != null
+        ui.carRow.isVisible = car != null && (!reskin || same)
+        ui.logs.setText(R.string.logs)
+        ui.logs.setOnClickListener { if (reskin) model.reskinLogs() else model.logs() }
+        ui.status.setText(if (reskin) R.string.test_stop else R.string.status)
+        ui.status.setOnClickListener { if (reskin) model.stopTest() else model.status() }
         ui.shot.isVisible = car != null
-        ui.tuneOpen.isVisible = !lost && s.canTune
+        ui.tuneOpen.isVisible = !lost && s.canTune && !reskin
         ui.tuneOpen.isEnabled = !s.busy
-        ui.tuneWhy.isVisible = !s.busy && car != null && !s.canTune
+        ui.tuneWhy.isVisible = !s.busy && car != null && !s.canTune && !reskin
         ui.tuneWhy.text = when {
             car?.installed != true -> getString(R.string.tune_needs_map)
             car.version == null -> getString(R.string.tune_needs_app)
             else -> getString(R.string.tune_needs_build, car.version)
         }
         ui.lostRow.isVisible = lost
-        ui.homeSsh.isVisible = s.trouble == Trouble.OTHER_WIFI
+        ui.homeSsh.isVisible = s.trouble?.notThere == true
         for (b in listOf(ui.logs, ui.status, ui.shot)) b.isEnabled = !s.busy
     }
 
@@ -494,7 +534,11 @@ class MainActivity : ComponentActivity() {
                 else -> when (s.step) {
                     Step.CHECK -> R.string.step_check
                     Step.COPY -> R.string.step_copy
-                    Step.RUN -> if (s.task == Task.UNINSTALL) R.string.step_uninstall else R.string.step_install
+                    Step.RUN -> when (s.task) {
+                        Task.UNINSTALL, Task.RESKIN_OUT -> R.string.step_uninstall
+                        Task.TEST, Task.TEST_SMOOTH -> R.string.step_test
+                        else -> R.string.step_install
+                    }
                     Step.COLLECT -> R.string.step_collect
                     Step.FETCH -> R.string.step_fetch
                 }
@@ -504,6 +548,7 @@ class MainActivity : ComponentActivity() {
             s.failed -> s.note
             done -> s.saved ?: s.note ?: s.task.doneText.takeIf { it != 0 }?.let(::getString)
             p != null -> getString(R.string.file_of, p.first + 1, p.second)
+            s.task.test -> getString(if (s.stopping) R.string.test_stopping else R.string.test_text)
             else -> getString(R.string.keep_on)
         }
         ui.runText.text = text
@@ -525,14 +570,15 @@ class MainActivity : ComponentActivity() {
 
         ui.output.isVisible = s.details
         ui.output.text = s.output.trimEnd()
-        ui.runDetails.isVisible = s.output.isNotEmpty() && !(done && s.task == Task.STATUS)
+        ui.runDetails.isVisible = s.output.isNotEmpty() && !(done && s.task.reads)
         ui.runDetails.setText(if (s.details) R.string.hide_details else R.string.details)
-        ui.runMain.isVisible = !s.busy
+        val stop = s.busy && s.task.test && s.step == Step.RUN
+        ui.runMain.isVisible = !s.busy || stop
         val unsaved = s.file != null && s.saved == null
         val restart = done && s.task.restarts
-        ui.runMain.isEnabled = true
-        ui.runMain.setText(if (s.failed) R.string.try_again else if (unsaved) R.string.save_file else if (restart) R.string.restart else R.string.done)
-        ui.runMain.setOnClickListener { if (s.failed) model.again() else if (unsaved) save(s) else if (restart) askRestart() else leaveRun() }
+        ui.runMain.isEnabled = !(stop && s.stopping)
+        ui.runMain.setText(if (stop) R.string.test_stop else if (s.failed) R.string.try_again else if (unsaved) R.string.save_file else if (restart) R.string.restart else R.string.done)
+        ui.runMain.setOnClickListener { if (stop) model.stopNow() else if (s.failed) model.again() else if (unsaved) save(s) else if (restart) askRestart() else leaveRun() }
         ui.runBack.isVisible = !s.busy && (s.failed || unsaved || restart)
         if (s.busy && s.details) ui.run.post { ui.run.fullScroll(View.FOCUS_DOWN) }
     }

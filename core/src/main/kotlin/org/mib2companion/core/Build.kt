@@ -16,7 +16,10 @@ class Build private constructor(val version: String, val files: Map<String, Byte
         const val CONF = "ClusterMap/gal_dualscreen.conf"
         private const val MAX_BYTES = 200L * 1024 * 1024
 
-        fun read(zipStream: InputStream): Build {
+        fun read(zipStream: InputStream) = from(unzip(zipStream))
+
+        /** Every file of a build zip, by its name. */
+        fun unzip(zipStream: InputStream): Map<String, ByteArray> {
             val all = LinkedHashMap<String, ByteArray>()
             var total = 0L
             try {
@@ -33,6 +36,10 @@ class Build private constructor(val version: String, val files: Map<String, Byte
             } catch (e: java.io.IOException) {
                 throw Problem("The zip is damaged. Download the build again.", e)
             }
+            return all
+        }
+
+        fun from(all: Map<String, ByteArray>): Build {
             for (need in listOf("ClusterMap/enable_hook.sh", "ClusterMap/GEM/install.sh", CONF, "ClusterMap/SHA256SUMS.txt"))
                 if (need !in all) throw Problem("This is not a ClusterMap build zip ($need is missing).")
 

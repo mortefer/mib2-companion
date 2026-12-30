@@ -103,14 +103,26 @@ class Car private constructor(private val session: Session) : Closeable {
         }
 
         /** Whether the car is at [host]; quick, and without a login. */
-        fun answers(host: String, port: Int = 22, timeoutMs: Int = 1_500, open: () -> Socket = { Socket() }): Boolean = try {
-            open().use {
-                it.connect(InetSocketAddress(host, port), timeoutMs)
-                it.soTimeout = 5_000
-                isCar(greeting(it.getInputStream()))
+        fun answers(host: String, port: Int = 22, timeoutMs: Int = 1_500, open: () -> Socket = { Socket() }): Boolean = look(host, port, timeoutMs, open).what == Found.CAR
+
+        /** What is at [host]; as [answers], for when it matters why it is not the car. */
+        fun look(host: String, port: Int = 22, timeoutMs: Int = 1_500, open: () -> Socket = { Socket() }): Look {
+            var on = false
+            return try {
+                open().use {
+                    it.connect(InetSocketAddress(host, port), timeoutMs)
+                    on = true
+                    it.soTimeout = 5_000
+                    val hello = greeting(it.getInputStream())
+                    val said = hello.decodeToString().filter { c -> c in ' '..'~' }.take(60)
+                    if (isCar(hello)) Look(Found.CAR, said) else if (said.isEmpty()) Look(Found.SILENT, "closed") else Look(Found.OTHER, said)
+                }
+            } catch (e: java.io.IOException) {
+                val why = generateSequence<Throwable>(e) { it.cause }.mapNotNull { it.message }.joinToString(" ")
+                // Android's text also holds the phone's own address: only the kind of error is kept.
+                val kind = Regex("\\bE[A-Z]{4,}\\b").find(why)?.value ?: e.javaClass.simpleName
+                Look(if (on) Found.SILENT else if ("refused" in why.lowercase()) Found.REFUSED else Found.NOTHING, kind)
             }
-        } catch (_: java.io.IOException) {
-            false
         }
 
         private class OtherDevice : java.io.IOException()
@@ -131,6 +143,12 @@ class Car private constructor(private val session: Session) : Closeable {
         private fun isCar(greeting: ByteArray) = greeting.decodeToString().let { it.startsWith("SSH-") && "QNX" in it }
     }
 }
+
+/** What an address said to a look for SSH, the least telling first; [SILENT]: connected, but no greeting came. */
+enum class Found { NOTHING, REFUSED, SILENT, OTHER, CAR }
+
+/** [detail]: the greeting, or the kind of error. */
+class Look(val what: Found, val detail: String)
 
 /** Something else than a car answers at that address, such as a home router. */
 class NotTheCar(host: String, cause: Throwable? = null) : Problem("The device at $host is not a car.", cause)

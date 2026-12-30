@@ -33,14 +33,15 @@ it on your own car only.
 - SSH in the car, from the [MIB2 Toolbox](https://github.com/jilleb/mib2-toolbox).
   The app has the steps under **No SSH in the car yet?**
 - A phone with Android 8 or later.
-- A MIB Cluster Map build (the release zip, not unpacked).
+- A MIB Cluster Map build: the app downloads a release, or you choose a zip (not unpacked).
 
 ## Use
 
 1. Get the APK from [Releases](../../releases/latest) and open it on the phone.
 2. **Once per phone:** let the phone into the car. Either with a separate, empty
    SD card that the app prepares, or from a device that already gets in over SSH.
-3. While you have internet, tap **On this phone** and choose the build zip.
+3. While you have internet, tap **On this phone**, then **Download from GitHub**
+   (from app 0.8.2) or **Choose a file**.
 4. In the car, ignition on: tap **Connect to the car's Wi-Fi**, choose it from
    the list and enter its password. Then **Install** or **Update**.
 5. When it says **Installed**, park and tap **Restart the car's unit**, or hold the
@@ -53,7 +54,8 @@ location. Once the car was found, one tap is enough. While the app is open, it
 keeps trying to connect again, as when you come back to the car or its unit
 restarts (better from app 0.8.1, not tried in a car yet). To choose another Wi-Fi:
 ⋮ > **Car's Wi-Fi**. If connecting does not work: ⋮ > **Connection history** shows
-what happened, with a button to copy it.
+what happened, with a button to copy it. From app 0.8.2 it also says what each
+address answered. The app's version is at the end of the ⋮ menu.
 
 **Or as before:** join the car's Wi-Fi in the phone's settings. The app finds the
 car by itself, or tap **Find car**. That Wi-Fi has no internet, so Android may ask
@@ -124,7 +126,8 @@ one shows no phone map there.
 
 ## Privacy
 
-The app talks to the car only. The phone's key is made on the phone and stays
+The app talks to the car, and to GitHub when you tap **Download from GitHub**.
+**Find car** looks for SSH on the devices of the Wi-Fi you are on. The phone's key is made on the phone and stays
 there; the car gets the public half. The name and password of the car's Wi-Fi
 stay on the phone too.
 

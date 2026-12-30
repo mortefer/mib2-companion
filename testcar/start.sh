@@ -21,7 +21,7 @@ cat > /mnt/app/eso/bin/apps/dmdt <<'M'
 now=`cat /tmp/dm_centre 2>/dev/null || echo 24`; win=`cat /tmp/dm_cluster 2>/dev/null || echo 33`; front=`cat /tmp/dm_front 2>/dev/null || echo 16 41`
 echo "$*" >> /tmp/dm_calls
 case "$1" in
-gs) [ -t 1 ] || exit 0
+gs) [ -t 1 ] || [ -n "$LD_PRELOAD" ] || exit 0
     echo "displaymanager reports the following system information:"
     echo "	number of displayables: 6"; echo "	number of displays: 2"
     echo "display 0:"; echo "	name: display0"; echo "	size: 800 x 480"; echo "	context id: $now"

@@ -131,6 +131,40 @@ class ScreensTest {
         assertEquals("Install ClusterMap", draw("8-first", State(car = ClusterMap.Info(old.train, false, null, false), build = new)).text(R.id.main))
     }
 
+    /** The zip chosen decides which software Home is about; without an MMI-Reskin zip nothing of it shows. */
+    @Test fun homeFollowsTheChosenSoftware() {
+        val r = State(build = new, reskin = "0.2 (3D test)", kind = Kind.RESKIN)
+        fun MainActivity.buttons() = listOf(R.id.main, R.id.second, R.id.logs, R.id.status, R.id.tuneOpen).filter { shown(it) }.map { text(it) }
+        draw("r1-away", r).let { assertEquals("Connect to the car's Wi-Fi", it.text(R.id.main)); assertTrue(!it.shown(R.id.logs)) }
+        draw("r2-first", r.copy(car = old)).let { assertEquals(listOf("Install MMI-Reskin"), it.buttons()); assertEquals("No MMI-Reskin", it.text(R.id.factCar)) }
+        draw("r3-update", r.copy(car = old.copy(reskin = "0.1 (3D test)"))).let { assertEquals(listOf("Update MMI-Reskin"), it.buttons()) }
+        draw("r4-damaged", r.copy(car = old.copy(reskin = org.mib2companion.core.Reskin.DAMAGED))).let { assertEquals("MMI-Reskin, damaged", it.text(R.id.factCar)) }
+        draw("r5-ready", r.copy(car = old.copy(reskin = r.reskin))).let { assertEquals(listOf("Run the 3D test", "Run it with smooth edges", "Get logs", "Stop the test"), it.buttons()) }
+        draw("r5b-logs", State(Screen.RUN, task = Task.RESKIN_LOGS, car = old, file = File("x.zip"), output = "x\n")).let { assertEquals("Save to this phone", it.text(R.id.runMain)); assertTrue(it.shown(R.id.runMain)) }
+        draw("r6-map", r.copy(kind = Kind.MAP, car = old.copy(reskin = r.reskin))).let { assertTrue(it.buttons().none { b -> "test" in b || "Reskin" in b }); assertEquals("Status", it.text(R.id.status)) }
+        val run = State(Screen.RUN, task = Task.TEST, car = old, busy = true, step = ClusterMap.Step.RUN, output = "x\n")
+        draw("r7-running", run).let { assertEquals("Stop the test", it.text(R.id.runMain)); assertTrue(it.shown(R.id.runMain) && it.findViewById<View>(R.id.runMain).isEnabled) }
+        draw("r8-stopping", run.copy(stopping = true)).let { assertTrue(!it.findViewById<View>(R.id.runMain).isEnabled) }
+        draw("r9-result", run.copy(busy = false, file = File("x.txt"), note = "Car only: 60 fps (fastest 95)\nFloor and lights: 41 fps (fastest 44)\nBonnet and engine: 30 fps (fastest 36)\nLeast free memory: 212.5 MB")).let { assertEquals("Save to this phone", it.text(R.id.runMain)) }
+    }
+
+    /** Each reason says something else, and offers the same ways on. */
+    @Test fun whyThereIsNoCar() {
+        for ((t, title) in listOf(Trouble.OTHER_WIFI to "This is not the car's Wi-Fi", Trouble.NO_SSH to "No SSH here", Trouble.NO_ANSWER to "The car does not answer"))
+            draw("4i-$t", State(trouble = t, build = new)).let { assertEquals(title, it.text(R.id.homeTitle)); assertTrue(it.shown(R.id.homeSsh) && it.shown(R.id.lookAgain) && it.text(R.id.second) == "Open Wi-Fi settings") }
+    }
+
+    @Test fun fetchingShowsHowFar() {
+        assertEquals("v1.2.26: 40%", draw("4j-fetching", State(busy = true, fetching = "v1.2.26", progress = 40 to 100)).text(R.id.homeText))
+        assertEquals("The list of releases", draw("4k-list", State(busy = true, fetching = "The list of releases")).text(R.id.homeText))
+    }
+
+    @Test fun theHistoryStartsWithTheVersion() {
+        val m = androidx.lifecycle.ViewModelProvider(draw("4-away", State(build = new)))[MainModel::class.java]
+        assertTrue(m.version, m.version.first().isDigit())
+        assertTrue(m.connections, "App ${m.version} started" in m.connections)
+    }
+
     /** The second way to the car's Wi-Fi is offered only while there is no car, and the first stays. */
     @Test fun joinComesFirstAndTheOldWaySecond() {
         for ((name, s) in listOf("4-away" to State(build = new), "4b-nowifi" to State(trouble = Trouble.NO_WIFI, build = new), "4c-otherwifi" to State(trouble = Trouble.OTHER_WIFI, build = new)))

@@ -3,8 +3,9 @@
 - `core/`: everything but the screens, plain Kotlin. `ClusterMap.kt` is what
   happens in the car, `Car.kt` the SSH connection, `Keys.kt` the phone's key.
   `Menu.kt` and `Cockpit.kt` are the cockpit settings (`docs/cockpit-settings.md`).
-- `app/`: the screens, and `Finder.kt`, which finds the car (the Wi-Fi's
-  gateway, else the devices on the phone's own hotspot).
+- `app/`: the screens, and `Finder.kt`, which finds the car (the gateway
+  of each Wi-Fi, else the devices on the phone's own hotspot, else those on the Wi-Fi).
+  `Releases.kt` downloads ClusterMap's releases from GitHub.
 - `testcar/`: a stand-in car (clusterMapPrj's unit simulator behind an old
   OpenSSH). `testcar/run.sh` runs the core tests against it.
 - `sd-addkey/`: the SD card package that adds a phone's key; the app builds on it.
@@ -179,7 +180,11 @@ card nor ClusterMap in the car. The picture is in the unit's `/tmp` until it is 
   a no. The network is let go as soon as it is lost, so that coming back starts
   from nothing, as after a restart of the app.
 - **Connection history** (`History.kt`) keeps the last events in
-  `files/connection.txt`: no Wi-Fi name, password or key.
+  `files/connection.txt`: no Wi-Fi name, password or key. From 0.8.2 also the
+  app's version, the Wi-Fi networks and what each address answered, when it changes.
+- A car that is a guest on another Wi-Fi is not its gateway. From 0.8.2 **Find car**
+  then tries every address there, and remembers the one it found. Not tried with
+  a car yet.
 - `SSH in the car` in the app links to the MIB2 Toolbox and its SSH-Login page.
 - The installer runs on its own in the car, as `sh -c '...' &`. With
   `( ... ) &` the unit's shell keeps the connection open until the end.

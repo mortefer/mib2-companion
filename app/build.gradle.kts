@@ -14,8 +14,8 @@ android {
         minSdk = 26
         // 37 needs the local-network permission as well; not taken on yet.
         targetSdk = 36
-        versionCode = 31
-        versionName = "0.8.1"
+        versionCode = 35
+        versionName = "0.8.2"
     }
     signing?.let { (p, dir) ->
         signingConfigs.create("release") {
@@ -28,7 +28,7 @@ android {
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_11; targetCompatibility = JavaVersion.VERSION_11 }
     buildFeatures { viewBinding = true }
-    testOptions { unitTests.isIncludeAndroidResources = true }
+    testOptions { unitTests { isIncludeAndroidResources = true; all { it.maxHeapSize = "2g" } } }
     packaging { resources.excludes += listOf("META-INF/versions/**", "META-INF/*.txt", "META-INF/LICENSE*", "META-INF/NOTICE*") }
 }
 

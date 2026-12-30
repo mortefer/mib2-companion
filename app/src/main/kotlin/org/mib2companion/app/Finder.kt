@@ -6,6 +6,8 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
 import org.mib2companion.core.Car
+import org.mib2companion.core.Found
+import org.mib2companion.core.Look
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.Socket
@@ -22,56 +24,95 @@ class Place(val host: String, private val network: () -> Network?) {
     fun socket(): Socket = Socket().also { network()?.bindSocket(it) }
 }
 
-/** No car found; [onWifi]: the phone is on some Wi-Fi, just not one with the car. */
-class NotHere(val onWifi: Boolean) : Exception()
+/** No car found; [onWifi]: the phone is on some Wi-Fi, just not one with the car; [seen]: the most that anything there said. */
+class NotHere(val onWifi: Boolean, val seen: Found = Found.NOTHING) : Exception()
 
-/** [joined]: the car's Wi-Fi when this app joined it itself; it goes before any other Wi-Fi. */
-class Finder(context: Context, private val joined: () -> Network? = { null }) {
+/**
+ * [joined]: the car's Wi-Fi when this app joined it itself; it goes before any
+ * other Wi-Fi. [log] gets what each address said, as (address, words); [ask] looks at one, and a test answers itself.
+ */
+class Finder(context: Context, private val joined: () -> Network? = { null }, private val log: (String, String) -> Unit = { _, _ -> },
+             private val ask: (Place, Int) -> Look = { p, ms -> Car.look(p.host, timeoutMs = ms, open = p::socket) }) {
     private val cm = context.getSystemService(ConnectivityManager::class.java)
+    private var seen = Found.NOTHING
 
-    val onWifi get() = wifi() != null
+    val onWifi get() = wifis().isNotEmpty()
 
-    /** [near], then devices on this phone's hotspot. */
-    fun find(typed: String): Place = near(typed) ?: hotspot() ?: throw NotHere(onWifi)
+    /** [near], then devices on this phone's hotspot; [wide]: then every device on the Wi-Fi, which takes some seconds. */
+    fun find(typed: String, last: String, wide: Boolean): Place =
+        near(typed, last) ?: hotspot() ?: (if (wide) around() else null) ?: throw NotHere(onWifi, seen)
 
-    /** [typed] first, then the Wi-Fi's own gateway (the car). Quick enough to look again and again. */
-    fun near(typed: String): Place? {
-        val wifi = wifi()
-        val near = listOfNotNull(typed.ifEmpty { null }) + (wifi?.let { gateways(it) } ?: emptyList())
-        for (h in near.distinct()) for (net in listOfNotNull(wifi?.let { ::wifi }, { null })) {
-            val p = Place(h, net)
-            if (Car.answers(h, open = p::socket)) return p
-        }
+    /**
+     * [typed] first, then the gateway of each Wi-Fi (the car), and [last], where
+     * a search found it before. Quick enough to look again and again.
+     */
+    fun near(typed: String, last: String): Place? {
+        val wifis = wifis()
+        log("Wi-Fi", if (wifis.isEmpty()) "none" else "${wifis.size} (${wifis.joinToString { w -> own(w).joinToString { net(it) + ".x" }.ifEmpty { "no address" } }})")
+        val first = listOf(typed).filter { it.isNotEmpty() }
+        val near = wifis.map { w -> w to (first + listOf(last).filter { it.isNotEmpty() && it.isOn(w) } + gateways(w)).distinct() }
+        for ((w, hosts) in near) for (h in hosts) look(h, "") { again(w, h) }?.let { return it }
+        for (h in (first + near.flatMap { it.second }).distinct()) look(h, " without the Wi-Fi") { null }?.let { return it }
         return null
     }
 
+    private fun look(host: String, how: String, net: () -> Network?): Place? {
+        val p = Place(host, net)
+        val l = ask(p, 1_500)
+        log(host + how, words(l))
+        if (l.what == Found.CAR) return p
+        if (how.isEmpty()) seen = maxOf(seen, l.what)
+        return null
+    }
+
+    private fun words(l: Look) = when (l.what) {
+        Found.CAR -> "the car"
+        Found.OTHER -> "something else (${l.detail})"
+        Found.SILENT -> "connected, but it said nothing (${l.detail})"
+        Found.REFUSED -> "there, but no SSH"
+        Found.NOTHING -> "no answer (${l.detail})"
+    }
+
     @Suppress("DEPRECATION") // allNetworks: the Wi-Fi without internet is not the active network.
-    private fun wifi(): Network? = joined() ?: cm.allNetworks.firstOrNull {
+    private fun wifis(): List<Network> = joined()?.let(::listOf) ?: cm.allNetworks.filter {
         val c = cm.getNetworkCapabilities(it)
         c != null && c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
     }
 
-    private fun gateways(net: Network): List<String> {
-        val lp = cm.getLinkProperties(net) ?: return emptyList()
+    /** [w], or what took its place after a reconnect. */
+    private fun again(w: Network, host: String): Network? = wifis().let { all -> all.firstOrNull { it == w } ?: all.firstOrNull { host.isOn(it) } ?: all.firstOrNull() }
+
+    private fun own(w: Network) = cm.getLinkProperties(w)?.linkAddresses.orEmpty().mapNotNull { (it.address as? Inet4Address)?.hostAddress }
+    private fun net(host: String) = host.substringBeforeLast('.')
+    private fun String.isOn(w: Network) = own(w).any { net(it) == net(this) }
+
+    private fun gateways(w: Network): List<String> {
+        val lp = cm.getLinkProperties(w) ?: return emptyList()
         val dhcp = if (Build.VERSION.SDK_INT >= 30) lp.dhcpServerAddress?.hostAddress else null
         val routes = lp.routes.filter { it.isDefaultRoute }.mapNotNull { (it.gateway as? Inet4Address)?.hostAddress }
-        val first = lp.linkAddresses.mapNotNull { (it.address as? Inet4Address)?.hostAddress?.substringBeforeLast('.')?.plus(".1") }
-        return (routes + listOfNotNull(dhcp) + first).distinct()
+        return (routes + listOfNotNull(dhcp) + own(w).map { net(it) + ".1" }).distinct()
     }
 
     /** The car on this phone's hotspot: Android does not list its devices, so each address is tried. */
     private fun hotspot(): Place? {
-        val taken = wifi()?.let { cm.getLinkProperties(it)?.interfaceName }
-        val nets = NetworkInterface.getNetworkInterfaces().toList()
-            .filter { it.isUp && it.name != taken && Regex("(ap|swlan|wlan|softap).*").matches(it.name) }
+        val taken = wifis().mapNotNull { cm.getLinkProperties(it)?.interfaceName }
+        return NetworkInterface.getNetworkInterfaces().toList()
+            .filter { it.isUp && it.name !in taken && Regex("(ap|swlan|wlan|softap).*").matches(it.name) }
             .flatMap { it.inetAddresses.toList() }.filterIsInstance<Inet4Address>().filter { it.isSiteLocalAddress }
-        val hosts = nets.mapNotNull { it.hostAddress }.flatMap { me -> (1..254).map { "${me.substringBeforeLast('.')}.$it" } - me }
-        if (hosts.isEmpty()) return null
+            .mapNotNull { it.hostAddress }.firstNotNullOfOrNull { me -> search(me, "This phone's hotspot") { null } }
+    }
+
+    /** The car as a guest on a Wi-Fi, such as the one at home or another phone's hotspot. */
+    private fun around(): Place? = wifis().firstNotNullOfOrNull { w -> own(w).firstNotNullOfOrNull { me -> search(me, "Devices") { again(w, me) } } }
+
+    /** Every address beside [me]. */
+    private fun search(me: String, name: String, on: () -> Network?): Place? {
         val pool = Executors.newFixedThreadPool(48)
         try {
-            val hit = pool.invokeAll(hosts.map { h -> Callable { h.takeIf { Car.answers(it, timeoutMs = 1_000) } } })
-                .firstNotNullOfOrNull { it.get() }
-            return hit?.let { Place(it) { null } }
+            val all = pool.invokeAll(((1..254).map { "${net(me)}.$it" } - me).map { h -> Callable { Place(h, on).let { it to ask(it, 1_000).what } } }).map { it.get() }
+            val hit = all.firstOrNull { it.second == Found.CAR }?.first
+            log("$name on ${net(me)}.x", "${all.count { it.second != Found.NOTHING }} there, " + (hit?.let { "the car is ${it.host}" } ?: "no car"))
+            return hit
         } finally {
             pool.shutdownNow()
         }
