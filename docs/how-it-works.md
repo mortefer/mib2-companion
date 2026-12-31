@@ -59,6 +59,17 @@ To look by hand over SSH: `/mnt/app/mib2companion/ClusterMap` (the build),
 `APP_RUN_DONE <code>`, gone after a restart),
 `/mnt/app/eso/lib/gal_dualscreen/package_version.txt` (what is installed).
 
+## TSR Eastern Europe
+
+`Tsr.kt` takes a zip of the `TSRCountry` folder after `tsr.py` prepared it (with
+`package.conf` and `files/`), puts it in `/mnt/app/mib2companion-tsr/TSRCountry` and runs the
+project's own `install.sh`, `uninstall.sh` and `status.sh` there; they do the
+checks, the backup and the way back. The app relies on those three names, on
+`TSRCOUNTRY_INSTALL_OK` / `TSRCOUNTRY_UNINSTALL_OK`, on `FROM` and `COUNTRY` in
+`package.conf`, and on the backup `*.tsr-original` beside the library, which says that it is
+installed. The paths in its green menu page are changed to that folder, so the page
+works without a card, except for copying the library. **Not tried in a car yet.**
+
 ## Restart
 
 `ClusterMap.restart()` does what Audi's own engineering script in the K3663's
@@ -179,9 +190,22 @@ card nor ClusterMap in the car. The picture is in the unit's `/tmp` until it is 
   at a time, a tap joins it, and only an end with Android's window open counts as
   a no. The network is let go as soon as it is lost, so that coming back starts
   from nothing, as after a restart of the app.
-- **Connection history** (`History.kt`) keeps the last events in
-  `files/connection.txt`: no Wi-Fi name, password or key. From 0.8.2 also the
-  app's version, the Wi-Fi networks and what each address answered, when it changes.
+- **The app's log** (`History.kt`; "Connection history" up to 0.8.2) keeps the last
+  events in `files/connection.txt` (100 KB): no Wi-Fi name, password or key. From
+  0.8.2 also the app's version, the Wi-Fi networks and what each address answered,
+  when it changes. From 0.8.4 also, after a search that found no car, a closer
+  look (`Finder.inspect`: three tries at port 22 with times, the other ports); the
+  SSH library's steps when a connection fails; crashes; and in `files/tasks.txt`
+  (300 KB) every task with its steps and what the car said. `MainModel.report` puts
+  it together for sharing and takes the Wi-Fi's name and password out once more.
+- Port 22 that opens and closes without a word (issue 4, a Superb with P4526): the
+  original firmware has no SSH line in `inetd.conf`, and its firewall blocks the
+  port, so the Toolbox's install did run; what does not start is `sshd` itself.
+  It says why only to the unit's own log. It ends silently without a host key of
+  its own, and the Toolbox does not replace a damaged one. From 0.8.4 the app says
+  "SSH in the car does not start", stays on that Wi-Fi (10.173.189.x is the units'
+  own), and the SD package checks and mends SSH (`check_ssh` in `add_key.sh`).
+  Not tried in a car yet.
 - A car that is a guest on another Wi-Fi is not its gateway. From 0.8.2 **Find car**
   then tries every address there, and remembers the one it found. Not tried with
   a car yet.

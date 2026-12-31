@@ -70,6 +70,7 @@
                 <com.google.android.material.button.MaterialButton android:id="@+id/lookAgain" style="@style/SideButton" android:layout_width="0dp" android:layout_weight="1" android:text="@string/look_again" />
                 <com.google.android.material.button.MaterialButton android:id="@+id/homeSsh" style="@style/SideButton" android:layout_width="0dp" android:layout_weight="1" android:layout_marginStart="12dp" android:text="@string/ssh_title" />
             </LinearLayout>
+            <com.google.android.material.button.MaterialButton android:id="@+id/homeLog" style="@style/SideButton" android:text="@string/log_send" android:visibility="gone" />
         </LinearLayout>
     </ScrollView>
     <ScrollView android:id="@+id/setup" android:layout_width="match_parent" android:layout_height="match_parent" android:fillViewport="true" android:visibility="gone">
@@ -246,6 +247,7 @@
             android:id="@+id/runDetails"
             style="@style/SideButton"
             android:text="@string/details" />
+            <com.google.android.material.button.MaterialButton android:id="@+id/runLog" style="@style/SideButton" android:text="@string/log_send" android:visibility="gone" />
             <com.google.android.material.button.MaterialButton
             android:id="@+id/runBack"
             style="@style/SideButton"

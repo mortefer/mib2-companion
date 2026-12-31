@@ -59,6 +59,8 @@ class CarWifi(context: Context, private val log: (String) -> Unit = {}) {
             end()
         }
 
+        override fun onBlockedStatusChanged(n: Network, blocked: Boolean) = mine { if (blocked) log("Android keeps this app off the car's Wi-Fi: a VPN or a battery saver?") }
+
         override fun onUnavailable() = mine {
             refused = covered && took() < WAIT_MS / 1000 - 2
             atOnce = if (took() < 3) atOnce + 1 else 0

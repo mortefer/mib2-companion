@@ -24,8 +24,11 @@ class Place(val host: String, private val network: () -> Network?) {
     fun socket(): Socket = Socket().also { network()?.bindSocket(it) }
 }
 
-/** No car found; [onWifi]: the phone is on some Wi-Fi, just not one with the car; [seen]: the most that anything there said. */
-class NotHere(val onWifi: Boolean, val seen: Found = Found.NOTHING) : Exception()
+/**
+ * No car found; [onWifi]: the phone is on some Wi-Fi, just not one with the car; [seen]: the most that anything
+ * there said; [carNet]: by its address it is a unit's own Wi-Fi all the same.
+ */
+class NotHere(val onWifi: Boolean, val seen: Found = Found.NOTHING, val carNet: Boolean = false) : Exception()
 
 /**
  * [joined]: the car's Wi-Fi when this app joined it itself; it goes before any
@@ -40,7 +43,7 @@ class Finder(context: Context, private val joined: () -> Network? = { null }, pr
 
     /** [near], then devices on this phone's hotspot; [wide]: then every device on the Wi-Fi, which takes some seconds. */
     fun find(typed: String, last: String, wide: Boolean): Place =
-        near(typed, last) ?: hotspot() ?: (if (wide) around() else null) ?: throw NotHere(onWifi, seen)
+        near(typed, last) ?: hotspot() ?: (if (wide) around() else null) ?: throw NotHere(onWifi, seen, wifis().any { w -> own(w).any { net(it) == CAR_NET } })
 
     /**
      * [typed] first, then the gateway of each Wi-Fi (the car), and [last], where
@@ -63,6 +66,37 @@ class Finder(context: Context, private val joined: () -> Network? = { null }, pr
         if (l.what == Found.CAR) return p
         if (how.isEmpty()) seen = maxOf(seen, l.what)
         return null
+    }
+
+    /**
+     * For the log, after a search that found nothing: each Wi-Fi in full, three
+     * more tries at SSH, and which other doors are open. A unit has some that a
+     * home router lacks (EXLAP 25010; 7500 and 49152), so the log tells which it was.
+     */
+    fun inspect(tell: (String) -> Unit) {
+        val vpn = cm.activeNetwork?.let(cm::getNetworkCapabilities)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        tell("A closer look. VPN: ${if (vpn) "on" else "off"}, Wi-Fi joined by the app: ${if (joined() != null) "yes" else "no"}")
+        val pool = Executors.newFixedThreadPool(PORTS.size)
+        try {
+            for (w in wifis()) {
+                val lp = cm.getLinkProperties(w); val c = cm.getNetworkCapabilities(w)
+                val signal = if (Build.VERSION.SDK_INT >= 29) c?.signalStrength?.takeIf { it != NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED }?.let { ", signal $it dBm" }.orEmpty() else ""
+                tell("Wi-Fi ${own(w).joinToString { net(it) + ".x" }}: gateways ${gateways(w).joinToString()}, name servers ${lp?.dnsServers.orEmpty().mapNotNull { (it as? Inet4Address)?.hostAddress }.joinToString().ifEmpty { "none" }}, " +
+                    "internet ${if (c?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true) "yes" else "no"}$signal")
+                for (h in gateways(w).take(2)) {
+                    val p = Place(h) { again(w, h) }
+                    for (n in 1..3) {
+                        val l = Car.look(h, timeoutMs = 3_000, open = p::socket)
+                        tell("$h port 22, try $n: ${words(l)}, ${l.ms} ms, ${l.bytes} bytes")
+                        if (l.what == Found.NOTHING) break // waited long enough
+                    }
+                    val doors = pool.invokeAll(PORTS.map { port -> Callable { "$port ${Car.knock(h, port, open = p::socket)}" } }).map { it.get() }
+                    tell("$h other ports: ${doors.joinToString()}")
+                }
+            }
+        } finally {
+            pool.shutdownNow()
+        }
     }
 
     private fun words(l: Look) = when (l.what) {
@@ -111,10 +145,18 @@ class Finder(context: Context, private val joined: () -> Network? = { null }, pr
         try {
             val all = pool.invokeAll(((1..254).map { "${net(me)}.$it" } - me).map { h -> Callable { Place(h, on).let { it to ask(it, 1_000).what } } }).map { it.get() }
             val hit = all.firstOrNull { it.second == Found.CAR }?.first
+            log("$name on ${net(me)}.x: port 22", all.filter { it.second != Found.NOTHING }.take(20).joinToString { ".${it.first.host.substringAfterLast('.')} ${it.second.name.lowercase()}" }.ifEmpty { "nobody" })
             log("$name on ${net(me)}.x", "${all.count { it.second != Found.NOTHING }} there, " + (hit?.let { "the car is ${it.host}" } ?: "no car"))
             return hit
         } finally {
             pool.shutdownNow()
         }
+    }
+
+    private companion object {
+        /** The units' own Wi-Fi. */
+        const val CAR_NET = "10.173.189"
+        /** Telnet, name server, web, and what a unit has: its media (7500, 49152) and EXLAP (25010). */
+        val PORTS = listOf(23, 53, 80, 443, 7500, 25010, 49152)
     }
 }

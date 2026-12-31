@@ -54,13 +54,21 @@ class Car private constructor(private val session: Session) : Closeable {
 
     companion object {
         const val LOST = "The connection to the car was lost."
+        /** Gets what the SSH library did when a connection failed; no keys are in it. */
+        @Volatile var trace: (String) -> Unit = {}
         private const val CONNECT_MS = 10_000
+        private const val TRACED = 80
         private const val PATH = "PATH=/proc/boot:/bin:/usr/bin:/usr/sbin:/sbin:/mnt/app/armle/bin:/mnt/app/armle/sbin:" +
             "/mnt/app/armle/usr/bin:/mnt/app/armle/usr/sbin:\$PATH; export PATH"
 
         /** [open] makes the socket; on Android it is tied to the Wi-Fi, or Android may use mobile data. */
         fun connect(host: String, privatePem: ByteArray, port: Int = 22, open: () -> Socket = { Socket() }): Car {
             val jsch = JSch()
+            val steps = java.util.Collections.synchronizedList(mutableListOf<String>())
+            jsch.setInstanceLogger(object : com.jcraft.jsch.Logger {
+                override fun isEnabled(level: Int) = level >= com.jcraft.jsch.Logger.INFO
+                override fun log(level: Int, message: String) { if (steps.size < TRACED) steps += message }
+            })
             jsch.addIdentity("phone", privatePem, null, null)
             val s = jsch.getSession("root", host, port)
             // Each car makes its own host key, and there is nothing to compare it with; the greeting is checked instead.
@@ -91,6 +99,8 @@ class Car private constructor(private val session: Session) : Closeable {
                 s.connect(CONNECT_MS)
             } catch (e: JSchException) {
                 s.disconnect()
+                synchronized(steps) { steps.toList() }.forEach { trace("ssh: $it") }
+                trace("ssh failed: ${reason(e)}")
                 val m = e.message.orEmpty()
                 throw when {
                     generateSequence<Throwable>(e) { it.cause }.any { it is OtherDevice } -> NotTheCar(host, e)
@@ -108,6 +118,8 @@ class Car private constructor(private val session: Session) : Closeable {
         /** What is at [host]; as [answers], for when it matters why it is not the car. */
         fun look(host: String, port: Int = 22, timeoutMs: Int = 1_500, open: () -> Socket = { Socket() }): Look {
             var on = false
+            val since = System.nanoTime()
+            fun took() = (System.nanoTime() - since) / 1_000_000
             return try {
                 open().use {
                     it.connect(InetSocketAddress(host, port), timeoutMs)
@@ -115,15 +127,27 @@ class Car private constructor(private val session: Session) : Closeable {
                     it.soTimeout = 5_000
                     val hello = greeting(it.getInputStream())
                     val said = hello.decodeToString().filter { c -> c in ' '..'~' }.take(60)
-                    if (isCar(hello)) Look(Found.CAR, said) else if (said.isEmpty()) Look(Found.SILENT, "closed") else Look(Found.OTHER, said)
+                    if (isCar(hello)) Look(Found.CAR, said, took()) else if (said.isEmpty()) Look(Found.SILENT, "closed", took(), hello.size) else Look(Found.OTHER, said, took(), hello.size)
                 }
             } catch (e: java.io.IOException) {
-                val why = generateSequence<Throwable>(e) { it.cause }.mapNotNull { it.message }.joinToString(" ")
-                // Android's text also holds the phone's own address: only the kind of error is kept.
-                val kind = Regex("\\bE[A-Z]{4,}\\b").find(why)?.value ?: e.javaClass.simpleName
-                Look(if (on) Found.SILENT else if ("refused" in why.lowercase()) Found.REFUSED else Found.NOTHING, kind)
+                Look(if (on) Found.SILENT else if (refused(e)) Found.REFUSED else Found.NOTHING, kind(e), took())
             }
         }
+
+        /** Whether anything listens at [port]; sends nothing. */
+        fun knock(host: String, port: Int, timeoutMs: Int = 1_500, open: () -> Socket = { Socket() }): String = try {
+            open().use { it.connect(InetSocketAddress(host, port), timeoutMs) }
+            "open"
+        } catch (e: java.io.IOException) {
+            if (refused(e)) "refused" else "no answer (${kind(e)})"
+        }
+
+        private fun causes(e: Throwable) = generateSequence(e) { it.cause }
+        private fun refused(e: Throwable) = causes(e).any { "refused" in it.message.orEmpty().lowercase() }
+        /** Android's text also holds the phone's own address: only the kind of error is kept. */
+        private fun kind(e: Throwable) = Regex("\\bE[A-Z]{4,}\\b").find(causes(e).mapNotNull { it.message }.joinToString(" "))?.value ?: e.javaClass.simpleName
+        /** The errors one inside the other, without the phone's address. */
+        fun reason(e: Throwable) = causes(e).take(5).joinToString(" < ") { it.javaClass.simpleName + it.message?.let { m -> ": " + m.replace(Regex(" from /\\S+( \\(port \\d+\\))?"), "") }.orEmpty() }
 
         private class OtherDevice : java.io.IOException()
 
@@ -147,8 +171,8 @@ class Car private constructor(private val session: Session) : Closeable {
 /** What an address said to a look for SSH, the least telling first; [SILENT]: connected, but no greeting came. */
 enum class Found { NOTHING, REFUSED, SILENT, OTHER, CAR }
 
-/** [detail]: the greeting, or the kind of error. */
-class Look(val what: Found, val detail: String)
+/** [detail]: the greeting, or the kind of error; [ms]: how long it took; [bytes]: how much it said. */
+class Look(val what: Found, val detail: String, val ms: Long = 0, val bytes: Int = 0)
 
 /** Something else than a car answers at that address, such as a home router. */
 class NotTheCar(host: String, cause: Throwable? = null) : Problem("The device at $host is not a car.", cause)

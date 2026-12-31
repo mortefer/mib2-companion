@@ -21,8 +21,8 @@ class ClusterMap(
     private val step: (Step) -> Unit = {},
     private val progress: (Int, Int) -> Unit = { _, _ -> },
 ) {
-    /** [version] is the installed one, null when unknown; [kept]: the scripts are in the car, from this app; [menu]: and they are the installed version's, with its green menu; [due]: something was changed that counts only after a restart; [reskin]: the version of MMI-Reskin in the car, or [Reskin.DAMAGED]. */
-    data class Info(val train: String, val installed: Boolean, val version: String?, val kept: Boolean, val menu: Boolean = installed && kept, val due: Boolean = false, val reskin: String? = null)
+    /** [version] is the installed one, null when unknown; [kept]: the scripts are in the car, from this app; [menu]: and they are the installed version's, with its green menu; [due]: something was changed that counts only after a restart; [reskin]: the version of MMI-Reskin in the car, or [Reskin.DAMAGED]; [tsr]: what the TSR change in the car does, or [Tsr.UNKNOWN]. */
+    data class Info(val train: String, val installed: Boolean, val version: String?, val kept: Boolean, val menu: Boolean = installed && kept, val due: Boolean = false, val reskin: String? = null, val tsr: String? = null)
 
     enum class Step { CHECK, COPY, RUN, COLLECT, FETCH }
 
@@ -41,6 +41,7 @@ class ClusterMap(
             if [ -r $PKG/GEM/cluster-map.esd ] && [ -r $PKG/scripts/menu_switch.sh ]; then echo "menu `sed -n 1p $PKG/scripts/package_version.txt`"; fi
             if [ -f $DUE ]; then echo "due yes"; fi
             for f in ${Reskin.ALL}; do if [ -e "${'$'}f" ]; then V=`sed -n 1p ${Reskin.DIR}/version.txt 2>/dev/null`; echo "reskin ${'$'}{V:-${Reskin.DAMAGED}}"; break; fi; done
+            ${Tsr.ASK}
             if [ -r $SAVED_VERSION ]; then echo "running `sed -n 1p $SAVED_VERSION`"; fi
             """.trimIndent()
         )
@@ -48,7 +49,7 @@ class ClusterMap(
         val train = v["train"]?.substringAfter('=', "")?.trim(' ', '"', '\'', '\r').orEmpty()
         if (train.isEmpty()) throw Problem("Something answered, but it is not a MIB2 unit.")
         val installed = v["installed"] == "yes"
-        return Info(train, installed, v["running"].takeIf { installed }, v["kept"] == "yes", installed && v["menu"] != null && v["menu"] == v["running"], v["due"] == "yes", v["reskin"])
+        return Info(train, installed, v["running"].takeIf { installed }, v["kept"] == "yes", installed && v["menu"] != null && v["menu"] == v["running"], v["due"] == "yes", v["reskin"], v["tsr"]?.let(Tsr::read))
     }
 
     /** Sends [build] to the car and runs its installer. Returns whether it reported success. */
@@ -137,7 +138,7 @@ class ClusterMap(
      * Runs [command] with /mnt/app writable, and makes it read-only again in the
      * same go, also when the connection is lost meanwhile.
      */
-    private fun writable(car: Car, command: String, timeoutMs: Int = 60_000): Car.Result =
+    internal fun writable(car: Car, command: String, timeoutMs: Int = 60_000): Car.Result =
         car.run("trap '' 1 13; mount -uw /mnt/app; ( $command ); R=\$?; sync; mount -ur /mnt/app; exit \$R", timeoutMs = timeoutMs)
 
     /**
@@ -199,9 +200,9 @@ class ClusterMap(
     /** An entry of the green menu: some install again, which must not stop half way either. Returns what it said. */
     internal fun entry(script: String): List<String> = detached(script)
 
-    private fun detached(script: String): List<String> {
+    /** [sh]: the script's place; [script] names its output. */
+    internal fun detached(script: String, sh: String = "$PKG/GEM/$script.sh"): List<String> {
         val out = "/tmp/clustermap_app_$script.txt"
-        val sh = "$PKG/GEM/$script.sh"
         connect().use { car ->
             idle(car)
             step(Step.RUN)

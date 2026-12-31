@@ -53,9 +53,18 @@ is Android's own and needs Location switched on; the app does not get your
 location. Once the car was found, one tap is enough. While the app is open, it
 keeps trying to connect again, as when you come back to the car or its unit
 restarts (better from app 0.8.1, not tried in a car yet). To choose another Wi-Fi:
-⋮ > **Car's Wi-Fi**. If connecting does not work: ⋮ > **Connection history** shows
-what happened, with a button to copy it. From app 0.8.2 it also says what each
-address answered. The app's version is at the end of the ⋮ menu.
+⋮ > **Car's Wi-Fi**. The app's version is at the end of the ⋮ menu.
+
+**If something does not work** (from app 0.8.4): tap **Share the app's log** under
+the message, or ⋮ > **The app's log** to share, copy, save or read it. It says what
+each address answered, why SSH failed and what the car said during an install. It
+holds the phone's model and the addresses on the Wi-Fi, but not the Wi-Fi's name
+or password, nor the phone's key. In 0.8.2 it is ⋮ > **Connection history**.
+
+**"SSH in the car does not start"** means that the car opens the port for SSH and
+hangs up at once. Make the SD card with the app again (⋮ > **Let this phone in**):
+from app 0.8.4 it also checks the car's SSH, mends what it can, and writes what it
+found to `AddSSHKey/result.txt` on the card. Not tried in a car yet.
 
 **Or as before:** join the car's Wi-Fi in the phone's settings. The app finds the
 car by itself, or tap **Find car**. That Wi-Fi has no internet, so Android may ask
@@ -63,6 +72,13 @@ whether to stay connected. Leave that question unanswered. The app then talks to
 the car over Wi-Fi, and everything else on the phone keeps using mobile data. If
 you answer **Yes**, the phone uses the car's Wi-Fi for everything and is without
 internet until you leave it. Tried on a Pixel; other phones may differ.
+
+**TSR Eastern Europe** (from app 0.8.4, not tried in a car yet): the app also installs the
+[traffic sign change](https://github.com/mortefer/tsr-eastern-europe). Copy the library
+from your car and prepare the card with `tsr.py` as described there, then zip the
+card's `TSRCountry` folder and choose it with **On this phone** > **Choose a file**.
+Installing, updating, status and uninstalling then need no card. Do not pass that
+zip on: it is made for your car only and holds Audi's software.
 
 **Cockpit settings** (from app 0.8) is ClusterMap's green menu on the phone, read
 from the car: switch things on and off, and place and size the tiles with

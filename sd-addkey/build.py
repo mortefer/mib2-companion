@@ -57,7 +57,7 @@ skipCheckVariant = "true"
 skipCheckRegion = "true"
 FinalScript = "./AddSSHKey/final/finalScript.sh"
 FinalScriptChecksum = "{sha1(final / 'finalScript.sh')}"
-FinalScriptMaxTime = "30"
+FinalScriptMaxTime = "120"
 FinalScriptName = "Final Script"
 
 [AddSSHKey\\final\\Dir]

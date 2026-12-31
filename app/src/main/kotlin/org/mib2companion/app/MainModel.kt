@@ -30,6 +30,8 @@ import org.mib2companion.core.ReskinBuild
 import org.mib2companion.core.Screens
 import org.mib2companion.core.SdPackage
 import org.mib2companion.core.Tile
+import org.mib2companion.core.Tsr
+import org.mib2companion.core.TsrBuild
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -40,26 +42,31 @@ import java.util.concurrent.atomic.AtomicBoolean
 enum class Screen { SETUP, CARD_GUIDE, DEVICE_GUIDE, SSH_GUIDE, HOME, SHOT, TUNE, PLACE, RUN }
 
 /** The software Home is about: that of the zip chosen last. */
-enum class Kind { MAP, RESKIN }
+enum class Kind { MAP, RESKIN, TSR }
 
 /** Why there is no car. */
 enum class Trouble(@StringRes val title: Int, @StringRes val text: Int) {
     NO_WIFI(R.string.home_no_wifi, R.string.home_no_wifi_text),
     /** Another SSH server is there, such as a home router's. */
     OTHER_WIFI(R.string.home_other_wifi, R.string.home_other_wifi_text),
+    /** Port 22 opens and says nothing: the Toolbox's SSH is in the car, and does not start. */
+    SSH_DEAD(R.string.home_ssh_dead, R.string.home_ssh_dead_text),
     /** Something is there, without SSH: the car before the Toolbox's SSH, or another Wi-Fi. */
     NO_SSH(R.string.home_no_ssh, R.string.home_no_ssh_text),
     NO_ANSWER(R.string.home_no_answer, R.string.home_no_answer_text),
     REFUSED(R.string.home_refused, R.string.home_refused_text);
 
     /** On a Wi-Fi, but the car was not found there. */
-    val notThere get() = this == OTHER_WIFI || this == NO_SSH || this == NO_ANSWER
+    val notThere get() = this == OTHER_WIFI || this == NO_SSH || this == NO_ANSWER || this == SSH_DEAD
+    /** It is the car's Wi-Fi, as far as one can tell: what is missing is SSH. */
+    val lacksSsh get() = this == NO_SSH || this == SSH_DEAD
 }
 
 private val NotHere.trouble get() = when {
     !onWifi -> Trouble.NO_WIFI
     seen == Found.OTHER -> Trouble.OTHER_WIFI
-    seen == Found.NOTHING -> Trouble.NO_ANSWER
+    seen == Found.SILENT && carNet -> Trouble.SSH_DEAD
+    seen == Found.NOTHING && !carNet -> Trouble.NO_ANSWER
     else -> Trouble.NO_SSH
 }
 
@@ -75,14 +82,17 @@ enum class Task(@StringRes val first: Int, @StringRes val done: Int, @StringRes 
     TEST(R.string.step_start, R.string.done_test, 0),
     TEST_SMOOTH(R.string.step_start, R.string.done_test, 0),
     STOP(R.string.step_start, R.string.done_stop, R.string.done_stop_text),
-    RESKIN_LOGS(R.string.step_start, R.string.done_logs, R.string.done_logs_text);
+    RESKIN_LOGS(R.string.step_start, R.string.done_logs, R.string.done_logs_text),
+    TSR_IN(R.string.step_start, R.string.done_install, R.string.tsr_in_text),
+    TSR_OUT(R.string.step_start, R.string.done_uninstall, R.string.done_restart),
+    TSR_STATUS(R.string.step_status, R.string.done_status, 0);
 
     val picture get() = this == CENTRE || this == CLUSTER
     /** What it changed counts after a restart of the unit. */
-    val restarts get() = this == INSTALL || this == UNINSTALL
+    val restarts get() = this == INSTALL || this == UNINSTALL || this == TSR_IN || this == TSR_OUT
     val test get() = this == TEST || this == TEST_SMOOTH
     /** Its text from the car is the answer. */
-    val reads get() = this == STATUS
+    val reads get() = this == STATUS || this == TSR_STATUS
 }
 
 data class State(
@@ -110,6 +120,8 @@ data class State(
     val kind: Kind = Kind.MAP,
     /** The version of the MMI-Reskin kept on this phone. */
     val reskin: String? = null,
+    /** What the TSR package kept on this phone does. */
+    val tsr: String? = null,
     /** Stop was tapped while the 3D test runs. */
     val stopping: Boolean = false,
     /** What went wrong, or was done, on the current screen. */
@@ -141,11 +153,17 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("app", 0)
     private val keptBuild = File(app.filesDir, "build.zip")
     private val keptReskin = File(app.filesDir, "reskin.zip")
+    private val keptTsr = File(app.filesDir, "tsr.zip")
+    private fun file(kind: Kind) = when (kind) { Kind.MAP -> keptBuild; Kind.RESKIN -> keptReskin; Kind.TSR -> keptTsr }
+    /** Its name in the settings. */
+    private val Kind.key get() = when (this) { Kind.MAP -> "build"; Kind.RESKIN -> "reskin"; Kind.TSR -> "tsr" }
     private var now = State(
         screen = if (prefs.getBoolean("setupDone", false)) Screen.HOME else Screen.SETUP,
         build = prefs.getString("build", null).takeIf { keptBuild.exists() },
         reskin = prefs.getString("reskin", null).takeIf { keptReskin.exists() },
-        kind = if (prefs.getBoolean("showsReskin", false) && keptReskin.exists()) Kind.RESKIN else Kind.MAP,
+        tsr = prefs.getString("tsr", null).takeIf { keptTsr.exists() },
+        // "showsReskin" is from before there were three.
+        kind = Kind.entries.firstOrNull { it.name == prefs.getString("shows", if (prefs.getBoolean("showsReskin", false)) "RESKIN" else null) && file(it).exists() } ?: Kind.MAP,
     )
     val state = MutableLiveData(now)
     private var place: Place? = null
@@ -158,11 +176,52 @@ class MainModel(app: Application) : AndroidViewModel(app) {
         set(v) { prefs.edit().putString("address", v).apply(); place = null; set { copy(car = null, trouble = null, note = null) } }
 
     private val history = History(File(app.filesDir, "connection.txt"))
+    /** What the tasks did, and what the car said to them. */
+    private val tasks = History(File(app.filesDir, "tasks.txt"), 300_000)
     /** What happened to the connection, newest last. */
     val connections: String get() = history.text
     /** This app's version, as Android knows it. */
     val version: String = app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty()
-    init { history.add("App $version started, Android ${android.os.Build.VERSION.RELEASE}.") }
+    init {
+        history.add("App $version started, Android ${android.os.Build.VERSION.RELEASE}.")
+        Car.trace = history::add
+        // A crash too, before Android ends the app.
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        if (before !is Crash) Thread.setDefaultUncaughtExceptionHandler(Crash(history, before))
+    }
+    private class Crash(val to: History, val next: Thread.UncaughtExceptionHandler?) : Thread.UncaughtExceptionHandler {
+        override fun uncaughtException(t: Thread, e: Throwable) { to.add("The app crashed: ${e.stackTraceToString().take(6_000)}"); next?.uncaughtException(t, e) }
+    }
+
+    /** All of it, to send: the phone and what is on it, the connection, the tasks. The Wi-Fi's name and password are taken out wherever the car or Android named them. */
+    fun report(): String {
+        val s = now
+        val head = listOf(
+            "MIB2 Companion $version, Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}), ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
+            "Made ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.ROOT).format(Date())}",
+            "Home: ${s.trouble ?: if (s.car != null) "connected" else "not connected"}" + s.note?.let { ". $it" }.orEmpty(),
+            "Car: " + (s.car?.let { c -> "${c.train}, ClusterMap ${if (c.installed) c.version ?: "of an unknown version" else "not installed"}${if (c.due) ", waits for a restart" else ""}" } ?: "not seen now"),
+            "On this phone: " + (listOfNotNull(s.build?.let { "ClusterMap $it" }, s.reskin?.let { "MMI-Reskin $it" }, s.tsr?.let { "TSR $it" }).joinToString().ifEmpty { "no build" }),
+            "Set-up done: ${prefs.getBoolean("setupDone", false)}, address typed: ${address.ifEmpty { "no" }}, car last at: ${lastHost.ifEmpty { "nowhere" }}, Wi-Fi kept: ${wifiName.isNotEmpty()}, a car was on it: $wifiIsCars",
+        ).joinToString("\n")
+        var all = "$head\n\n== Connection ==\n${history.text.ifEmpty { "Nothing yet.\n" }}\n== Tasks ==\n${tasks.text.ifEmpty { "Nothing yet.\n" }}"
+        if (wifiPassword.isNotEmpty()) all = all.replace(wifiPassword, "<password>")
+        if (wifiName.length > 3) all = all.replace(wifiName, "<Wi-Fi>")
+        return all
+    }
+
+    /** [report] as a file, for another app to take. */
+    fun reportFile(): File {
+        val dir = File(getApplication<Application>().cacheDir, "logs").apply { deleteRecursively(); mkdirs() }
+        return File(dir, "mib2-companion-log-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date())}.txt").apply { writeText(report()) }
+    }
+
+    /** Puts the report in Downloads; [then] gets the words for the screen. For Android 10 and newer. */
+    @RequiresApi(android.os.Build.VERSION_CODES.Q)
+    fun saveReport(then: (String) -> Unit) = worker.execute {
+        val said = try { val f = reportFile(); store(f, false); getApplication<Application>().getString(R.string.saved_download, f.name) } catch (_: Exception) { str(R.string.not_saved) }
+        main.post { then(said) }
+    }
 
     /** What the addresses said last: only news goes into the history, not every look. */
     private val said = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -187,7 +246,7 @@ class MainModel(app: Application) : AndroidViewModel(app) {
         if (Looper.myLooper() == Looper.getMainLooper()) { now = now.change(); state.value = now } else main.post { set(change) }
     }
 
-    private fun say(line: String) = set { copy(output = (output + line + "\n").takeLast(60_000)) }
+    private fun say(line: String) { tasks.add(line); set { copy(output = (output + line + "\n").takeLast(60_000)) } }
 
     /** Made at the first use; stays in the app's own storage. */
     private val key: PhoneKey by lazy {
@@ -221,8 +280,10 @@ class MainModel(app: Application) : AndroidViewModel(app) {
             } catch (e: NotHere) {
                 noCar(e.trouble)
             } catch (e: Problem) {
+                history.add("Said: ${e.message}" + e.cause?.let { " (${Car.reason(it)})" }.orEmpty())
                 e.message
             } catch (e: Exception) {
+                history.add("Something went wrong: ${e.stackTraceToString().take(4_000)}")
                 "Something went wrong: $e"
             }
             // Not there yet, and not refused: the looks go on trying.
@@ -246,7 +307,9 @@ class MainModel(app: Application) : AndroidViewModel(app) {
         return Car.connect(p.host, key.privatePem, open = p::socket)
     }
 
-    private fun map() = ClusterMap(::connect, ::say, { s -> set { copy(step = s, progress = null) } }) { done, all -> set { copy(progress = done to all) } }
+    private fun step(s: ClusterMap.Step) { tasks.add("step: $s"); set { copy(step = s, progress = null) } }
+
+    private fun map() = ClusterMap(::connect, ::say, ::step) { done, all -> set { copy(progress = done to all) } }
 
     /** Keeps looking for [waitMs]: after the Wi-Fi settings, the phone may still be joining. */
     private fun find(waitMs: Long = 0) {
@@ -256,7 +319,12 @@ class MainModel(app: Application) : AndroidViewModel(app) {
         while (p == null) {
             // The long search only when the wait is over: the car is mostly the gateway.
             val over = System.nanoTime() >= end
-            p = try { finder().find(address, lastHost, wide = over) } catch (e: NotHere) { if (over) throw e else null }
+            p = try { finder().find(address, lastHost, wide = over) } catch (e: NotHere) {
+                if (over) {
+                    try { finder().inspect(history::add) } catch (x: Exception) { history.add("The closer look failed: ${Car.reason(x)}") }
+                    throw e
+                } else null
+            }
             if (p == null) Thread.sleep(1_000)
         }
         lastHost = p.host
@@ -268,9 +336,12 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     private fun refresh() {
         val i = map().info()
         history.add("Connected to the car.")
+        about(i)
         setupDone()
         set { copy(car = i, trouble = null, restarting = false) }
     }
+
+    private fun about(i: ClusterMap.Info) = history.add("Car: ${i.train}, ClusterMap ${if (i.installed) i.version ?: "unknown" else "no"}, menu ${i.menu}, restart due ${i.due}, TSR ${i.tsr ?: "no"}")
 
     /** The three questions of [glance]; a test answers them itself. */
     internal class Eyes(val near: () -> Place?, val answers: (Place) -> Boolean, val onWifi: () -> Boolean, val info: () -> ClusterMap.Info, val now: () -> Long = android.os.SystemClock::elapsedRealtime)
@@ -298,6 +369,7 @@ class MainModel(app: Application) : AndroidViewModel(app) {
 
     /** While the app is on screen: notices by itself that the car is gone, or back. */
     fun watch(on: Boolean) {
+        if (watching != on) history.add(if (on) "The app is on screen." else "The app is covered or left.")
         watching = on
         carWifi.covered(!on)
         main.removeCallbacks(again)
@@ -344,7 +416,8 @@ class MainModel(app: Application) : AndroidViewModel(app) {
         place = eyes.near()
         if (place == null) {
             // On its Wi-Fi in name only, or the unit restarted: start anew.
-            if (carWifi.network != null && ++silent >= SILENT) { silent = 0; carWifi.drop() }
+            // Without SSH a new start changes nothing.
+            if (s.trouble?.lacksSsh != true && carWifi.network != null && ++silent >= SILENT) { silent = 0; carWifi.drop() }
             return
         }
         silent = 0
@@ -352,14 +425,16 @@ class MainModel(app: Application) : AndroidViewModel(app) {
         try {
             val i = eyes.info()
             history.add("Connected to the car.")
+            about(i)
             setupDone()
+            if (carWifi.network != null) carsWifi()
             tell { copy(car = i, trouble = null, returning = false, restarting = false, host = place?.host.orEmpty(), note = if (screen == Screen.HOME) null else note) }
         } catch (_: KeyRefused) {
             place = null
             history.add("The car does not know this phone.")
             tell { copy(trouble = Trouble.REFUSED, returning = false) }
         } catch (e: Exception) {
-            history.add("The car answers, but: ${e.message}")
+            history.add("The car answers, but: ${Car.reason(e)}")
             place = null // still starting; the next look tells
         }
     }
@@ -382,7 +457,8 @@ class MainModel(app: Application) : AndroidViewModel(app) {
             carsWifi() // the car all the same
             throw e
         } catch (e: NotHere) {
-            wrongWifi()
+            // The car's own Wi-Fi, only without SSH: letting go of it and asking for another one would mislead.
+            if (e.trouble.lacksSsh && e.carNet) history.add("This looks like the car's Wi-Fi: staying on it.") else wrongWifi()
             throw e
         } catch (e: NotTheCar) {
             wrongWifi()
@@ -414,8 +490,17 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     /** A task in the car, on the progress screen; finds the car first when that was not done yet. */
     private fun run(task: Task, job: (ClusterMap) -> Unit) =
         work({ copy(screen = Screen.RUN, task = task, step = null, progress = null, failed = false, output = "", details = false, file = null, saved = null, stopping = false) }, { copy(failed = true) }) {
-            if (place == null) find()
-            job(map())
+            val since = System.nanoTime()
+            fun took() = "${(System.nanoTime() - since) / 1_000_000_000} s"
+            tasks.add("---- $task, app $version")
+            try {
+                if (place == null) find()
+                job(map())
+                tasks.add("---- $task: done after ${took()}")
+            } catch (e: Exception) {
+                tasks.add("---- $task: failed after ${took()}: ${Car.reason(e)}")
+                throw e
+            }
         }
 
     private fun kept(): Build? = if (keptBuild.exists()) keptBuild.inputStream().use(Build::read) else null
@@ -427,7 +512,7 @@ class MainModel(app: Application) : AndroidViewModel(app) {
 
     fun uninstall() = run(Task.UNINSTALL) { if (!it.uninstall(kept())) throw Problem(str(R.string.run_failed)); refreshQuietly() }
 
-    private fun reskin() = Reskin(::connect, ::say, { s -> set { copy(step = s, progress = null) } }) { done, all -> set { copy(progress = done to all) } }
+    private fun reskin() = Reskin(::connect, ::say, ::step) { done, all -> set { copy(progress = done to all) } }
 
     fun reskinIn() = run(Task.RESKIN_IN) {
         if (!keptReskin.exists()) throw Problem(str(R.string.home_no_build))
@@ -466,7 +551,19 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Home shows the other software that is kept here. */
-    fun switchTo(kind: Kind) { prefs.edit().putBoolean("showsReskin", kind == Kind.RESKIN).apply(); set { if (busy) this else copy(kind = kind, note = null) } }
+    private fun tsr() = Tsr(::connect, map(), ::say, ::step) { done, all -> set { copy(progress = done to all) } }
+    private fun keptTsr(): TsrBuild? = if (keptTsr.exists()) TsrBuild.from(keptTsr.inputStream().use(Build::unzip)) else null
+
+    fun tsrIn() = run(Task.TSR_IN) {
+        if (!tsr().install(keptTsr() ?: throw Problem(str(R.string.home_no_build)))) throw Problem(str(R.string.run_failed))
+        refreshQuietly()
+    }
+
+    fun tsrOut() = run(Task.TSR_OUT) { if (!tsr().uninstall(keptTsr())) throw Problem(str(R.string.run_failed)); refreshQuietly() }
+
+    fun tsrStatus() = run(Task.TSR_STATUS) { say(tsr().status(keptTsr())); set { copy(details = true) } }
+
+    fun switchTo(kind: Kind) { prefs.edit().putString("shows", kind.name).apply(); set { if (busy) this else copy(kind = kind, note = null) } }
 
     private var restartedAt = 0L
 
@@ -646,7 +743,8 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun again() = when (now.task) { Task.INSTALL -> install(); Task.UNINSTALL -> uninstall(); Task.LOGS -> logs(); Task.STATUS -> status(); Task.CENTRE, Task.CLUSTER -> shot(now.task)
-        Task.RESKIN_IN -> reskinIn(); Task.RESKIN_OUT -> reskinOut(); Task.TEST -> test(false); Task.TEST_SMOOTH -> test(true); Task.STOP -> stopTest(); Task.RESKIN_LOGS -> reskinLogs() }
+        Task.RESKIN_IN -> reskinIn(); Task.RESKIN_OUT -> reskinOut(); Task.TEST -> test(false); Task.TEST_SMOOTH -> test(true); Task.STOP -> stopTest(); Task.RESKIN_LOGS -> reskinLogs()
+        Task.TSR_IN -> tsrIn(); Task.TSR_OUT -> tsrOut(); Task.TSR_STATUS -> tsrStatus() }
 
     /** The task itself worked: losing the Wi-Fi right after it must not call it failed. */
     private fun refreshQuietly() = try { refresh() } catch (_: Exception) { set { copy(car = null) } }
@@ -679,12 +777,11 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     private fun keep(fresh: File) {
         val (kind, version) = try {
             val all = fresh.inputStream().use(Build::unzip)
-            if (ReskinBuild.fits(all)) Kind.RESKIN to ReskinBuild.from(all).version else Kind.MAP to Build.from(all).version
+            if (ReskinBuild.fits(all)) Kind.RESKIN to ReskinBuild.from(all).version else if (TsrBuild.fits(all)) Kind.TSR to TsrBuild.from(all).label else Kind.MAP to Build.from(all).version
         } catch (e: Problem) { fresh.delete(); throw e }
-        val reskin = kind == Kind.RESKIN
-        if (!fresh.renameTo(if (reskin) keptReskin else keptBuild)) throw Problem("Could not keep a copy of the build. Is the phone full?")
-        prefs.edit().putString(if (reskin) "reskin" else "build", version).putBoolean("showsReskin", reskin).apply()
-        set { if (reskin) copy(reskin = version, kind = kind) else copy(build = version, kind = kind) }
+        if (!fresh.renameTo(file(kind))) throw Problem("Could not keep a copy of the build. Is the phone full?")
+        prefs.edit().putString(kind.key, version).putString("shows", kind.name).apply()
+        set { when (kind) { Kind.MAP -> copy(build = version, kind = kind); Kind.RESKIN -> copy(reskin = version, kind = kind); Kind.TSR -> copy(tsr = version, kind = kind) } }
     }
 
     private fun cardFiles() = SdPackage.files(getApplication<Application>().assets.open("add-ssh-key.zip"), key)
