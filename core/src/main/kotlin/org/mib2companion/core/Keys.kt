@@ -38,13 +38,14 @@ class PhoneKey(val privatePem: ByteArray, val publicLine: String) {
 object SdPackage {
     private const val KEY_PATH = "AddSSHKey/keys/mib2-companion.pub"
 
-    /** Path on the card to content, in the order to write them: autorun last. */
-    fun files(template: InputStream, key: PhoneKey): Map<String, ByteArray> {
+    /** Path on the card to content, in the order to write them: autorun last. [more]: the SSH to install, when there is one. */
+    fun files(template: InputStream, key: PhoneKey, more: Map<String, ByteArray> = emptyMap()): Map<String, ByteArray> {
         val out = LinkedHashMap<String, ByteArray>()
         ZipInputStream(template).use { zip ->
             generateSequence { zip.nextEntry }.filter { !it.isDirectory }.forEach { out[it.name] = zip.readBytes() }
         }
         out[KEY_PATH] = (key.publicLine + "\n").toByteArray()
+        out += more
         out.remove("Swdlautorun.txt")?.let { out["Swdlautorun.txt"] = it }
         return out
     }

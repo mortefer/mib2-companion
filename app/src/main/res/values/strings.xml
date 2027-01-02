@@ -9,16 +9,16 @@
     <string name="setup_text">You do this once. How would you like to do it?</string>
     <string name="setup_card">With an SD card</string>
     <string name="setup_device">From another device</string>
-    <string name="setup_note">With an SD card works for everyone. From another device is quicker, if a computer or another phone already gets into the car over SSH.\n\nSSH must already be in the car.</string>
-    <string name="no_ssh">No SSH in the car yet?</string>
+    <string name="setup_note">With an SD card works for everyone: the card also puts SSH in the car when it is missing. From another device is quicker, if a computer or another phone already gets into the car over SSH.</string>
+    <string name="no_ssh">SSH with the MIB2 Toolbox instead</string>
     <string name="ssh_title">SSH in the car</string>
-    <string name="ssh_text">SSH comes with the free MIB2 Toolbox. It is for MIB2 High units only, and at your own risk.\n\n1. Download the Toolbox: Code, Download ZIP. Unpack it on an empty card (FAT32).\n\n2. Put it in the car as the only card. Hold MENU, then choose Software updates, Update, the SD card, MQB Coding MIB2 Toolbox. Press Cancel at the error-code question.\n\n3. Leave the card in. Hold MENU, then open Testmode, Green Developer Menu, mqbcoding, customization, advanced, Install SSHD service.\n\n4. When it says Done, come back here and let this phone in.</string>
+    <string name="ssh_text">The SD card this app makes puts SSH in the car by itself. This is the other way, with the free MIB2 Toolbox. It is for MIB2 High units only, and at your own risk.\n\n1. Download MIB2.Toolbox.V4.1.zip from the page below. Unpack all of it at the top of an empty card (FAT32). Toolbox/apps/sshd has to be on it.\n\n2. Put it in the car as the only card. Hold MENU, then choose Software updates, Update, the SD card, MQB Coding MIB2 Toolbox. Press Cancel at the error-code question.\n\n3. Leave the card in. Hold MENU, then open Testmode, Green Developer Menu, mqbcoding, customization, advanced, Install SSHD service.\n\n4. Lines with \"Can\'t open source file\" mean that files are missing on the card, even if it says Done. Otherwise come back here and let this phone in.</string>
     <string name="toolbox_page">Get the MIB2 Toolbox</string>
     <string name="ssh_page">More about SSH in the car</string>
     <string name="skip">I\'ve done this, connect to the car</string>
 
     <string name="card_title">With an SD card</string>
-    <string name="card_text">1. Take a separate, empty card (FAT32). Not the one with ClusterMap or the Toolbox on it.\n\n2. Write the files to it below. A zip has to be unpacked at the top of the card, not in a folder.\n\n3. Put the card in the car. If nothing starts in two minutes, hold MENU and choose Software updates, Update, SD.\n\n4. Press Cancel at the error-code question. The unit restarts.\n\n5. Join the car\'s Wi-Fi and find the car.</string>
+    <string name="card_text">The card lets this phone in. If SSH is missing in the car or does not start, it puts SSH there too. It changes files in the car\'s unit, at your own risk. It is for MIB2 High units only.\n\n1. Take a separate, empty card (FAT32). Not the one with ClusterMap or the Toolbox on it.\n\n2. Have internet, and write the files to it below. A zip has to be unpacked at the top of the card, not in a folder.\n\n3. Put the card in the car, ignition on. If nothing starts in two minutes, hold MENU and choose Software updates, Update, SD.\n\n4. Press Cancel at the error-code question. The unit restarts.\n\n5. Wait two minutes, join the car\'s Wi-Fi and find the car. If it does not work, AddSSHKey/result.txt on the card says why.</string>
     <string name="write_card">Write to a card in this phone</string>
     <string name="save_zip">Save as a zip</string>
     <string name="device_title">From another device</string>
@@ -29,6 +29,11 @@
     <string name="card_written">The card is ready. Put it in the car.</string>
     <string name="card_failed">Could not write to this folder. Pick the card itself, not a folder in it.</string>
     <string name="zip_saved">Saved.</string>
+    <string name="card_fetching">Getting the SSH files from GitHub</string>
+    <string name="card_writing">Writing</string>
+    <string name="card_written_no_ssh">The card is ready, but without SSH: the app could not get the files from GitHub. It only lets this phone into a car that has SSH. To put SSH in the car too, get internet and make the card again.</string>
+    <string name="zip_saved_no_ssh">Saved, but without SSH: the app could not get the files from GitHub. It only lets this phone into a car that has SSH. To put SSH in the car too, get internet and save it again.</string>
+    <string name="home_card">Make the SD card</string>
 
     <string name="home_away">Not connected</string>
     <string name="home_away_text">Connect to the car\'s Wi-Fi. The app then finds the car by itself.\n\nIf Android asks whether to stay connected without internet, leave the question unanswered: your mobile data then keeps working.</string>
@@ -41,7 +46,7 @@
     <string name="home_no_ssh">No SSH here</string>
     <string name="home_no_ssh_text">Something is here, but it does not let the app in over SSH.\n\nIs this the car\'s Wi-Fi? Then SSH is not in the car yet, or it is not running. Otherwise connect to the car\'s Wi-Fi.</string>
     <string name="home_ssh_dead">SSH in the car does not start</string>
-    <string name="home_ssh_dead_text">The car takes the call for SSH, and hangs up at once: SSH is only partly installed.\n\n1. Make the SD card again: More, Let this phone in, With an SD card. It also checks SSH and mends what it can.\n\n2. Still the same? Install SSHD service once more with the Toolbox.\n\nAddSSHKey/result.txt on the card says what was wrong.</string>
+    <string name="home_ssh_dead_text">The car takes the call for SSH, and hangs up at once: SSH is only partly installed.\n\nMake the SD card with this app again, while you have internet. It puts SSH in the car. AddSSHKey/result.txt on the card then says how it went.</string>
     <string name="home_no_answer">The car does not answer</string>
     <string name="home_no_answer_text">Nothing on this Wi-Fi answers. Is it the car\'s Wi-Fi, and is the car\'s unit on? After a start it needs a minute or two.</string>
     <string name="wifi_settings">Open Wi-Fi settings</string>

@@ -1,0 +1,12 @@
+# Written by MIB2 Companion's SD card. Keys only: nobody gets in with a password.
+Protocol 2
+HostKey /net/mmx/mnt/app/eso/hmi/engdefs/scripts/ssh/etc/ssh_host_rsa_key
+LoginGraceTime 120
+PermitRootLogin yes
+PubkeyAuthentication yes
+AuthorizedKeysFile .ssh/authorized_keys
+PasswordAuthentication no
+ChallengeResponseAuthentication no
+PermitEmptyPasswords no
+UsePrivilegeSeparation no
+Subsystem sftp /net/mmx/mnt/app/eso/hmi/engdefs/scripts/ssh/usr/libexec/sftp-server

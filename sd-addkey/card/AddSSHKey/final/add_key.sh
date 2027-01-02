@@ -1,7 +1,9 @@
 #!/bin/sh
 # Adds the public keys in AddSSHKey/keys/*.pub on the card to the car's list
 # of allowed SSH keys. Keys already in the list stay; nothing is removed.
-# Then it looks whether the Toolbox's SSH starts, and mends what it can.
+# Then it looks whether SSH starts, mends what it can, and installs it from
+# AddSSHKey/ssh when the app put its files there. Same places, line and backup
+# names as the MIB2 Toolbox's sshd_install.sh, so the two can follow each other.
 #
 #   add_key.sh <card path>
 #
@@ -13,9 +15,11 @@
 # Above that, one line about SSH itself:
 #   SSH_OK        it starts
 #   SSH_REPAIRED  it did not start, and does now
+#   SSH_INSTALLED it was not there, or not whole, and is now
+#   SSH_OTHER     another SSH answers on port 22; left alone
 #   SSH_UNSURE    its settings are fine, but it did not greet in this test
 #   SSH_BROKEN    it does not start; the lines above say why
-#   SSH_MISSING   the Toolbox's SSH is not in the car
+#   SSH_MISSING   SSH is not in the car, and not on the card either
 PATH=/proc/boot:/bin:/usr/bin:/usr/sbin:/sbin:/mnt/app/armle/bin:/mnt/app/armle/sbin:/mnt/app/armle/usr/bin:/mnt/app/armle/usr/sbin:$PATH
 export PATH
 
@@ -33,6 +37,8 @@ START=$SSH/usr/sbin/start_sshd
 KEYGEN=$SSH/usr/bin/ssh-keygen
 HOST_KEY=$SSH/etc/ssh_host_rsa_key
 TRY=$PKG/ssh_try.txt
+FROM=$PKG/ssh
+ETC=/mnt/system/etc
 APP_WRITABLE=0
 
 # First of all: switch autorun off, or the update starts again at the restart.
@@ -69,8 +75,7 @@ add_keys() {
     REFUSED=0
 
     if [ ! -f "$SSHD" ]; then
-        echo "NOTE: the MIB2 Toolbox's SSH is not in this car. Unless SSH was installed another way, install it"
-        echo "  with the Toolbox (Install SSHD service). That replaces the list of keys, so run this again after it."
+        echo "NOTE: SSH is not in this car yet; see below."
     fi
     if ! mount -uw "$APP"; then
         fail "Could not make $APP writable."
@@ -223,45 +228,201 @@ mend() {
     sync
 }
 
+# The program behind port 22, from inetd's first active line for it.
+served() { awk '$1 == "ssh" { print $6; exit }' $ETC/inetd.conf 2>/dev/null; }
+
+size_of() { ls -l "$1" 2>/dev/null | awk '{ print $5; exit }'; }
+
+# Whether $1 holds every file of the list, whole.
+whole() {
+    BAD=0
+    while read -r NAME SIZE MODE; do
+        [ -n "$NAME" ] || continue
+        if [ "`size_of "$1/$NAME"`" != "$SIZE" ]; then echo "  not whole: $1/$NAME"; BAD=1; fi
+    done < "$FROM/files.txt"
+    return $BAD
+}
+
+make_app_writable() {
+    [ $APP_WRITABLE -eq 1 ] && return 0
+    if ! mount -uw "$APP"; then echo "Could not make $APP writable."; return 1; fi
+    APP_WRITABLE=1
+}
+
+put_back() {
+    rm -rf "$SSH"
+    if [ -d "$SSH.before" ]; then mv "$SSH.before" "$SSH"; fi
+    sync
+    echo "  SSH is as it was before."
+}
+
+# The whole folder is made anew; the old one stays beside it until SSH starts.
+install_ssh() {
+    echo "Installing SSH:"
+    if ! whole "$FROM"; then echo "  make the card again with the app"; return 1; fi
+    ROOM=`df -k "$APP" 2>/dev/null | awk 'NF > 5 { n = $(NF - 2) } END { print n }'`
+    case "$ROOM" in
+        ''|*[!0-9]*) ;;
+        *) if [ "$ROOM" -lt 10000 ]; then echo "  only $ROOM KB free, 10000 needed"; return 1; fi ;;
+    esac
+    make_app_writable || return 1
+    # Left by a run that was cut off: then that one is the old folder.
+    if [ -d "$SSH.before" ]; then rm -rf "$SSH"
+    elif [ -d "$SSH" ]; then mv "$SSH" "$SSH.before" || { echo "  could not move the old folder"; return 1; }
+    fi
+    if ! mkdir -p "$SSH/etc" "$SSH/usr/sbin" "$SSH/usr/bin" "$SSH/usr/lib" "$SSH/usr/libexec"; then put_back; return 1; fi
+    while read -r NAME SIZE MODE; do
+        [ -n "$NAME" ] || continue
+        cp "$FROM/$NAME" "$SSH/$NAME" && chmod $MODE "$SSH/$NAME"
+    done < "$FROM/files.txt"
+    cp "$FROM/etc/sshd_config" "$SSH/etc/sshd_config"
+    cp "$SSH/usr/lib/libcrypto.so.2" "$SSH/usr/lib/libcrypto.so"
+    chmod 755 "$SSH" "$SSH/etc" "$SSH/usr" "$SSH/usr/sbin" "$SSH/usr/bin" "$SSH/usr/lib" "$SSH/usr/libexec"
+    chmod 644 "$SSH/etc/sshd_config"
+    if ! whole "$SSH" || [ ! -s "$SSH/etc/sshd_config" ]; then put_back; return 1; fi
+    for K in ssh_host_rsa_key ssh_host_dsa_key ssh_host_key; do
+        for F in $K $K.pub; do
+            if [ -s "$SSH.before/etc/$F" ]; then cp -p "$SSH.before/etc/$F" "$SSH/etc/$F"; fi
+        done
+    done
+    mend
+    settings_fine
+    FINE=$?
+    if greets; then WORD=SSH_INSTALLED
+    elif [ $FINE -eq 0 ]; then WORD=SSH_UNSURE
+    else put_back; return 1
+    fi
+    # As the Toolbox leaves them: scp is looked for there.
+    cp "$SSH/scp_wrapper" "$ROOT_HOME/scp" && chmod 755 "$ROOT_HOME/scp"
+    # sshd ignores the keys when others can write to the folder above them.
+    chmod go-w "$ROOT_HOME/."
+    rm -rf "$SSH.before"
+    sync
+    echo "  SSH is in the car; only with a key, not with a password"
+}
+
+# Puts $1.new in place of $1. The first original stays as $1.bu, the Toolbox's
+# name for it: its uninstall brings that one back.
+replace() {
+    if [ ! -f "$1.bu" ]; then
+        cp -p "$1" "$1.bu"
+        if [ "`size_of "$1.bu"`" != "`size_of "$1"`" ]; then echo "  no room to save $1"; rm -f "$1.bu" "$1.new"; return 1; fi
+    fi
+    mv -f "$1.new" "$1"
+}
+
+open_inetd() {
+    C=$ETC/inetd.conf
+    if [ "`served`" = "$START" ] || [ "`served`" = "/net/mmx$START" ]; then return 0; fi
+    cp -p "$C" "$C.new" || return 1
+    { awk '$0 !~ /sshd/' "$C"; echo "ssh        stream tcp nowait root /net/mmx$START in.sshd"; } > "$C.new"
+    N=`awk '$0 !~ /sshd/' "$C" | awk 'END { print NR + 1 }'`
+    if [ "`awk 'END { print NR }' "$C.new"`" != "$N" ] || ! grep "$START in.sshd" "$C.new" > /dev/null; then
+        echo "  the new inetd.conf came out wrong"; rm -f "$C.new"; return 1
+    fi
+    replace "$C" && echo "  inetd.conf: line for SSH added"
+}
+
+# Lets SSH through from the car's own Wi-Fi and the engineering cable, and from
+# a Wi-Fi the car is a guest on (mlan0). Not from the mobile network.
+open_wall() {
+    PFCTL=$APP/armle/sbin/pfctl
+    for C in $ETC/pf*.conf; do
+        [ -f "$C" ] || continue
+        if grep "port 22 " "$C" > /dev/null; then continue; fi
+        case "$C" in */pf.mlan0.conf) GUEST=1 ;; *) GUEST=0 ;; esac
+        cp -p "$C" "$C.new" || return 1
+        awk -v guest=$GUEST '
+            function let(i) { print "pass in quick on $" i " proto tcp from any to ($" i ") port 22 keep state allow-opts" }
+            /^[ \t]*wlan_if[ \t]*=/ { wlan = 1 }
+            /^[ \t]*dbg_if[ \t]*=/ { dbg = 1 }
+            /^[ \t]*ext_if[ \t]*=/ { ext = 1 }
+            { print }
+            !done && !/^[ \t]*#/ && / port domain keep / {
+                print ""; print "# SSH Access"
+                if (wlan) let("wlan_if")
+                if (dbg) let("dbg_if")
+                if (ext && guest) let("ext_if")
+                done = 1
+            }' "$C" > "$C.new"
+        if ! grep "port 22 " "$C.new" > /dev/null || [ "`size_of "$C.new"`" -le "`size_of "$C"`" ]; then
+            echo "  $C: no place found for SSH, left as it is"; rm -f "$C.new"; continue
+        fi
+        # Every old line must be there, and one empty one: a full disk cuts the end off.
+        if [ "`awk '!/port 22 |# SSH Access/ { n++ } END { print n }' "$C.new"`" != "`awk '!/# SSH Access/ { n++ } END { print n + 1 }' "$C"`" ]; then
+            echo "  $C: the new one came out wrong, left as it is"; rm -f "$C.new"; continue
+        fi
+        # Only when the unit's own check takes the old file: then it must take the new one.
+        if [ -x "$PFCTL" ] && "$PFCTL" -n -f "$C" > /dev/null 2>&1 && ! "$PFCTL" -n -f "$C.new" > "$TRY" 2>&1; then
+            echo "  $C: the firewall refuses the new one, left as it is"; cat "$TRY"; rm -f "$C.new"; continue
+        fi
+        replace "$C" || return 1
+        echo "  $C: port 22 opened"
+    done
+    grep "port 22 " $ETC/pf*.conf > /dev/null 2>&1
+}
+
+# inetd and the firewall, when they have no line for SSH yet. Counts after the restart.
+open_port() {
+    if [ "`served`" = "$START" ] || [ "`served`" = "/net/mmx$START" ]; then
+        if grep "port 22 " $ETC/pf*.conf > /dev/null 2>&1; then return 0; fi
+    fi
+    echo "Opening port 22:"
+    if ! mount -uw /mnt/system; then echo "  could not make /mnt/system writable"; return 1; fi
+    open_wall && open_inetd
+    DONE=$?
+    sync
+    mount -ur /mnt/system || echo "WARNING: could not make /mnt/system read-only again; it is after the restart."
+    return $DONE
+}
+
+# $1: the word for SSH itself.
+finish() {
+    if open_port; then echo "$1"; else echo "SSH starts, but the car does not let it through."; echo SSH_BROKEN; fi
+}
+
 check_ssh() {
     echo
     echo "SSH in the car:"
-    if [ ! -d "$SSH" ]; then echo SSH_MISSING; return; fi
     ls -l "$SSH/usr/sbin" "$SSH/usr/bin" "$SSH/usr/lib" "$SSH/etc" 2>&1
     ls -ld "$ROOT_HOME" "$ROOT_HOME/." "$SSH_DIR" "$LIST" 2>&1
     echo "Room:"
     df -k "$APP" 2>&1
     echo "Lines for SSH in inetd.conf:"
-    grep ssh /mnt/system/etc/inetd.conf 2>&1 || echo "  none: port 22 stays closed"
+    grep ssh $ETC/inetd.conf 2>&1 || echo "  none: port 22 stays closed"
     echo "Lines for port 22 in the firewall:"
-    grep "port 22 " /mnt/system/etc/pf*.conf 2>&1 || echo "  none: the Wi-Fi does not let SSH through"
+    grep "port 22 " $ETC/pf*.conf 2>&1 || echo "  none: the Wi-Fi does not let SSH through"
+    OTHER=`served`
+    if [ -n "$OTHER" ] && [ "$OTHER" != "$START" ] && [ "$OTHER" != "/net/mmx$START" ] && [ -x "$OTHER" ]; then
+        echo "Another SSH is behind port 22: $OTHER"
+        echo SSH_OTHER
+        return
+    fi
     LACKS=0
     for F in "$START" "$SSHD" "$KEYGEN" "$SSH/etc/sshd_config" "$SSH/usr/lib/libcrypto.so.2"; do
         if [ ! -s "$F" ]; then echo "MISSING OR EMPTY: $F"; LACKS=1; fi
     done
-    echo "Does it start?"
-    settings_fine
-    if greets; then echo SSH_OK; return; fi
-    if [ $LACKS -eq 1 ]; then
-        echo "Install SSH again with the Toolbox (Install SSHD service)."
-        echo SSH_BROKEN
+    if [ -s "$START" ] && [ -s "$SSHD" ]; then
+        echo "Does it start?"
+        settings_fine
+        if greets; then finish SSH_OK; return; fi
+        if [ $LACKS -eq 0 ]; then
+            make_app_writable || { echo SSH_BROKEN; return; }
+            echo "Mending:"
+            mend
+            echo "Does it start now?"
+            settings_fine
+            FINE=$?
+            if greets; then finish SSH_REPAIRED; return; fi
+            if [ $FINE -eq 0 ]; then finish SSH_UNSURE; return; fi
+        fi
+    fi
+    if [ ! -s "$FROM/usr/sbin/sshd" ]; then
+        echo "The card has no SSH to install: make it again with the app, with internet. Or use the Toolbox (Install SSHD service)."
+        if [ -d "$SSH" ]; then echo SSH_BROKEN; else echo SSH_MISSING; fi
         return
     fi
-    if [ $APP_WRITABLE -eq 0 ]; then
-        if ! mount -uw "$APP"; then echo "Could not make $APP writable."; echo SSH_BROKEN; return; fi
-        APP_WRITABLE=1
-    fi
-    echo "Mending:"
-    mend
-    echo "Does it start now?"
-    settings_fine
-    FINE=$?
-    if greets; then echo SSH_REPAIRED
-    elif [ $FINE -eq 0 ]; then echo SSH_UNSURE
-    else
-        echo "Install SSH again with the Toolbox (Install SSHD service)."
-        echo SSH_BROKEN
-    fi
+    if install_ssh; then finish $WORD; else echo SSH_BROKEN; fi
 }
 
 {

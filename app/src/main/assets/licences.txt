@@ -7,7 +7,7 @@ Source: https://github.com/mortefer/mib2-companion
 
 It uses:
 - MIB Cluster Map's update scripts, followed by the SD card package (GPL-3.0)
-- MIB2 Toolbox: the update header (MIT)
+- MIB2 Toolbox: the update header; the app also fetches the SSH programs for the card from its GitHub page (MIT)
 - JSch, with JZlib and jBCrypt: the SSH connection (BSD, ISC)
 - AndroidX, Material Components and Kotlin (Apache 2.0)
 

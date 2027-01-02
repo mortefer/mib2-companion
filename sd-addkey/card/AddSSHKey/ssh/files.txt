@@ -1,0 +1,7 @@
+usr/sbin/sshd 357294 755
+usr/sbin/start_sshd 659 755
+usr/bin/ssh-keygen 124059 755
+usr/bin/scp 66513 755
+usr/libexec/sftp-server 51613 755
+usr/lib/libcrypto.so.2 1969896 755
+scp_wrapper 513 755

@@ -51,7 +51,7 @@ object Releases {
         if (got != r.size || r.sha256 != null && sum.digest().joinToString("") { "%02x".format(it) } != r.sha256) throw Problem("The download is not complete. Try again.")
     }
 
-    private fun <T> open(url: String, read: (HttpURLConnection) -> T): T {
+    internal fun <T> open(url: String, read: (HttpURLConnection) -> T): T {
         try {
             val c = URL(url).openConnection() as HttpURLConnection
             try {

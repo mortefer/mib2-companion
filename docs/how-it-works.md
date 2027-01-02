@@ -30,7 +30,8 @@ Uninstall also worked in an RS3 (its owner's screenshots). The stand-in
 car now lacks the same commands as a real unit (`testcar/Dockerfile`). Links to
 `/tmp` and moving a folder on `/mnt/app` (qnx6) work in the car.
 
-1. SSH in the car: MIB2 Toolbox, then green menu > mqbcoding > customization >
+1. SSH in the car: from 0.8.5 by the app's own SD package, when it is missing.
+   Or MIB2 Toolbox 4.1, then green menu > mqbcoding > customization >
    advanced > Install SSHD service.
 2. Let the phone in, once per phone and again after the app was removed (each
    install of the app makes its own key; a Termius key on the same phone does
@@ -205,7 +206,20 @@ card nor ClusterMap in the car. The picture is in the unit's `/tmp` until it is 
   its own, and the Toolbox does not replace a damaged one. From 0.8.4 the app says
   "SSH in the car does not start", stays on that Wi-Fi (10.173.189.x is the units'
   own), and the SD package checks and mends SSH (`check_ssh` in `add_key.sh`).
-  Not tried in a car yet.
+  In that car (2026-12-31, 0.8.4) the check worked: none of the SSH programs were
+  there. The Toolbox card lacked `Toolbox/apps/sshd`, and its script opens the port
+  and says "Done" all the same.
+- From 0.8.5 the SD package installs SSH itself. `SshFiles.kt` gets the programs
+  from a fixed commit of the Toolbox's repository, each checked by SHA-256, and
+  keeps them; they are not in this repo or the APK (QNX's builds). The script uses
+  the Toolbox's folder, `inetd.conf` line and backup names (`*.bu`, made before the
+  first change), or its uninstall would bring back our version as the original. The
+  port is opened last, once SSH starts, for the car's own Wi-Fi (`wlan_if`), the
+  cable (`dbg_if`) and a Wi-Fi the car is a guest on (`pf.mlan0.conf`), not for the
+  mobile network as the Toolbox does. Tried in the stand-in unit with the Superb's
+  original firewall files and stand-ins for the SSH programs (2027-01-02): new, as in
+  issue 4, failed copies, and the Toolbox's install and uninstall after it. Not
+  tried in a car yet.
 - A car that is a guest on another Wi-Fi is not its gateway. From 0.8.2 **Find car**
   then tries every address there, and remembers the one it found. Not tried with
   a car yet.

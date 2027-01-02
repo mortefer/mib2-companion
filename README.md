@@ -30,8 +30,9 @@ it on your own car only.
 ## What you need
 
 - A MIB2 **High** unit that MIB Cluster Map supports.
-- SSH in the car, from the [MIB2 Toolbox](https://github.com/jilleb/mib2-toolbox).
-  The app has the steps under **No SSH in the car yet?**
+- SSH in the car. The SD card the app makes installs it when it is missing (from
+  app 0.8.5, not tried in a car yet). The [MIB2 Toolbox](https://github.com/jilleb/mib2-toolbox)
+  (4.1) works too; the app has its steps under **SSH with the MIB2 Toolbox instead**.
 - A phone with Android 8 or later.
 - A MIB Cluster Map build: the app downloads a release, or you choose a zip (not unpacked).
 
@@ -62,9 +63,18 @@ holds the phone's model and the addresses on the Wi-Fi, but not the Wi-Fi's name
 or password, nor the phone's key. In 0.8.2 it is ⋮ > **Connection history**.
 
 **"SSH in the car does not start"** means that the car opens the port for SSH and
-hangs up at once. Make the SD card with the app again (⋮ > **Let this phone in**):
-from app 0.8.4 it also checks the car's SSH, mends what it can, and writes what it
-found to `AddSSHKey/result.txt` on the card. Not tried in a car yet.
+hangs up at once. Make the SD card with the app again (⋮ > **Let this phone in**),
+with internet: it mends SSH or installs it, and writes how it went to
+`AddSSHKey/result.txt` on the card.
+
+**SSH from the app's card and the MIB2 Toolbox** can follow each other: both use
+the same places in the car. A car whose SSH works keeps it as it is. New ones let
+nobody in with a password, only with a key. Good to know:
+- The app gets the SSH files from the Toolbox's GitHub page when it makes the card.
+- The Toolbox's **Install SSHD service** brings login with a password back. With an
+  `id_rsa.pub` of your own on its card it also replaces the list of keys: then make
+  the app's card again.
+- The Toolbox's uninstall takes SSH out, also the one from the app's card.
 
 **Or as before:** join the car's Wi-Fi in the phone's settings. The app finds the
 car by itself, or tap **Find car**. That Wi-Fi has no internet, so Android may ask

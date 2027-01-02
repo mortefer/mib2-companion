@@ -80,11 +80,11 @@ class MainActivity : ComponentActivity() {
         ui.setupCard.setOnClickListener { model.show(Screen.CARD_GUIDE) }
         ui.setupDevice.setOnClickListener { model.show(Screen.DEVICE_GUIDE) }
         ui.noSsh.setOnClickListener { model.show(Screen.SSH_GUIDE) }
-        ui.homeSsh.setOnClickListener { model.show(Screen.SSH_GUIDE) }
+        ui.homeSsh.setOnClickListener { model.show(Screen.CARD_GUIDE) }
         ui.lookAgain.setOnClickListener { model.findCar() }
         ui.homeLog.setOnClickListener { shareLog() }
         ui.runLog.setOnClickListener { shareLog() }
-        ui.toolboxGet.setOnClickListener { open("https://github.com/jilleb/mib2-toolbox") }
+        ui.toolboxGet.setOnClickListener { open("https://github.com/jilleb/mib2-toolbox/releases/tag/v4.1") }
         ui.toolboxSsh.setOnClickListener { open("https://github.com/jilleb/mib2-toolbox/wiki/SSH-Login") }
         ui.skip.setOnClickListener { model.skipSetup() }
         ui.writeCard.setOnClickListener { pickCard.launch(null) }
@@ -120,7 +120,7 @@ class MainActivity : ComponentActivity() {
                 s.screen == Screen.RUN -> leaveRun()
                 s.screen == Screen.PLACE -> model.cancelPlace()
                 s.screen == Screen.TUNE -> leaveTune()
-                s.screen == Screen.SHOT || s.screen == Screen.SSH_GUIDE && s.from == Screen.HOME -> model.show(Screen.HOME)
+                s.screen == Screen.SHOT || (s.screen == Screen.SSH_GUIDE || s.screen == Screen.CARD_GUIDE) && s.from == Screen.HOME -> model.show(Screen.HOME)
                 else -> model.show(Screen.SETUP)
             }
         }

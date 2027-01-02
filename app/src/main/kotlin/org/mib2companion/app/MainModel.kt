@@ -784,13 +784,21 @@ class MainModel(app: Application) : AndroidViewModel(app) {
         set { when (kind) { Kind.MAP -> copy(build = version, kind = kind); Kind.RESKIN -> copy(reskin = version, kind = kind); Kind.TSR -> copy(tsr = version, kind = kind) } }
     }
 
-    private fun cardFiles() = SdPackage.files(getApplication<Application>().assets.open("add-ssh-key.zip"), key)
+    /** The card's files, and whether SSH is among them: without internet it only lets the phone in. */
+    private fun cardFiles(): Pair<Map<String, ByteArray>, Boolean> {
+        val app = getApplication<Application>()
+        set { copy(note = str(R.string.card_fetching)) }
+        val ssh = try { SshFiles.get(File(app.filesDir, "ssh")) } catch (e: Exception) { history.add("No SSH for the card: ${Car.reason(e)}"); emptyMap() }
+        set { copy(note = str(R.string.card_writing)) }
+        return SdPackage.files(app.assets.open("add-ssh-key.zip"), key, ssh) to ssh.isNotEmpty()
+    }
 
     fun saveZip(uri: Uri) = work({ this }) {
         val out = getApplication<Application>().contentResolver.openOutputStream(uri) ?: throw Problem("Could not write this file.")
-        out.use { SdPackage.writeZip(cardFiles(), it) }
+        val (files, ssh) = out.use { o -> cardFiles().also { SdPackage.writeZip(it.first, o) } }
+        history.add("Card zip saved, ${files.size} files, SSH ${if (ssh) "on it" else "not on it"}.")
         setupDone()
-        throw Said(R.string.zip_saved)
+        throw Said(if (ssh) R.string.zip_saved else R.string.zip_saved_no_ssh)
     }
 
     fun writeCard(tree: Uri) = work({ this }) {
@@ -799,7 +807,8 @@ class MainModel(app: Application) : AndroidViewModel(app) {
         // Only the top of a drive: the unit does not look in folders. Never over another package.
         if (!DocumentsContract.getTreeDocumentId(tree).endsWith(":")) throw Said(R.string.card_failed)
         if (listOf("metainfo2.txt", "Swdlautorun.txt", "AddSSHKey", "ClusterMap", "Toolbox").any { root.findFile(it) != null }) throw Said(R.string.card_not_empty)
-        for ((name, data) in cardFiles()) {
+        val (files, ssh) = cardFiles()
+        for ((name, data) in files) {
             val parts = name.split('/')
             var dir = root
             for (d in parts.dropLast(1)) dir = dir.findFile(d) ?: dir.createDirectory(d) ?: throw Said(R.string.card_failed)
@@ -809,8 +818,9 @@ class MainModel(app: Application) : AndroidViewModel(app) {
             val back = app.contentResolver.openInputStream(f.uri)?.use { it.readBytes() }
             if (f.name != parts.last() || back == null || !back.contentEquals(data)) throw Said(R.string.card_failed)
         }
+        history.add("Card written, ${files.size} files, SSH ${if (ssh) "on it" else "not on it"}.")
         setupDone()
-        throw Said(R.string.card_written)
+        throw Said(if (ssh) R.string.card_written else R.string.card_written_no_ssh)
     }
 
     /** The command holds this phone's key, made here if it is the first use. */
