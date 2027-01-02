@@ -50,6 +50,23 @@ class Car private constructor(private val session: Session) : Closeable {
         }
     }
 
+    /**
+     * Writes [data] to [path] on /mnt/app, runnable, and checks its size. That must be
+     * writable already, but other software in the car makes it read-only again when it
+     * has saved something of its own, such as MMI-Reskin a minute after its first start
+     * (2027-01-02): so up to three tries. Returns whether it is there; [say] gets what the car said.
+     */
+    fun write(path: String, data: ByteArray, say: (String) -> Unit): Boolean {
+        val p = quoted(path)
+        for (n in 1..TRIES) {
+            val r = run("{ cat > $p && chmod 755 $p && wc -c < $p; } 2>&1", data)
+            if (r.text.trim() == data.size.toString()) return true
+            say("Could not write ${path.substringAfterLast('/')}, try $n of $TRIES. The car said (${r.code}): ${r.text.trim().take(300).ifEmpty { "nothing" }}")
+            if (n < TRIES) run("sleep 1; mount -uw /mnt/app")
+        }
+        return false
+    }
+
     override fun close() = session.disconnect()
 
     companion object {
@@ -58,6 +75,7 @@ class Car private constructor(private val session: Session) : Closeable {
         @Volatile var trace: (String) -> Unit = {}
         private const val CONNECT_MS = 10_000
         private const val TRACED = 80
+        private const val TRIES = 3
         private const val PATH = "PATH=/proc/boot:/bin:/usr/bin:/usr/sbin:/sbin:/mnt/app/armle/bin:/mnt/app/armle/sbin:" +
             "/mnt/app/armle/usr/bin:/mnt/app/armle/usr/sbin:\$PATH; export PATH"
 

@@ -1,10 +1,12 @@
 package org.mib2companion.app
 
+import android.Manifest
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.location.LocationManager
@@ -52,8 +54,10 @@ import org.mib2companion.core.Tsr
 
 class MainActivity : ComponentActivity() {
     private val model: MainModel by viewModels()
+    override val defaultViewModelProviderFactory get() = MainModel.factory
     private lateinit var ui: ActivityMainBinding
 
+    private val allowNotes = registerForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) model.tellAgain() }
     private val pickBuild = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(model::openBuild) }
     private val pickCard = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let(model::writeCard) }
     private val pickZip = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { it?.let(model::saveZip) }
@@ -565,32 +569,13 @@ class MainActivity : ComponentActivity() {
 
     private fun run(s: State) {
         val done = !s.busy && !s.failed
-        val p = s.progress?.takeIf { s.busy && it.first < it.second }
-        ui.runTitle.setText(
-            when {
-                s.failed -> R.string.failed
-                done -> s.task.done
-                s.step == null -> s.task.first
-                else -> when (s.step) {
-                    Step.CHECK -> R.string.step_check
-                    Step.COPY -> R.string.step_copy
-                    Step.RUN -> when (s.task) {
-                        Task.UNINSTALL, Task.RESKIN_OUT, Task.TSR_OUT -> R.string.step_uninstall
-                        Task.TEST, Task.TEST_SMOOTH -> R.string.step_test
-                        else -> R.string.step_install
-                    }
-                    Step.COLLECT -> R.string.step_collect
-                    Step.FETCH -> R.string.step_fetch
-                }
-            }
-        )
-        val text = when {
-            s.failed -> s.note
-            done -> s.saved ?: s.note ?: s.task.doneText.takeIf { it != 0 }?.let(::getString)
-            p != null -> getString(R.string.file_of, p.first + 1, p.second)
-            s.task.test -> getString(if (s.stopping) R.string.test_stopping else R.string.test_text)
-            else -> getString(R.string.keep_on)
+        val p = s.files
+        // Once the car has answered: the question covers the app, and could be taken for a no to the car's Wi-Fi.
+        if (s.runs && s.step != null && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && model.askNotes()) {
+            allowNotes.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+        ui.runTitle.setText(s.runTitle)
+        val text = s.runText(this)
         ui.runText.text = text
         ui.runText.isVisible = text != null
 

@@ -183,6 +183,7 @@
     <string name="step_status">Asking the car</string>
     <string name="file_of">File %1$d of %2$d. Keep the ignition on.</string>
     <string name="keep_on">Keep the ignition on. If the Wi-Fi drops, the app connects again.</string>
+    <string name="notes_channel">Work in the car</string>
     <string name="percent">%1$d%%</string>
     <string name="done_install">Installed</string>
     <string name="done_uninstall">Removed</string>
@@ -228,6 +229,7 @@
     <string name="reskin_update">Update MMI-Reskin</string>
     <string name="reskin_same">MMI-Reskin is ready in the car. Park first. The test takes about a minute: leave the car\'s knob alone while it runs.</string>
     <string name="reskin_in_text">No restart needed: you can run the test now.</string>
+    <string name="reskin_not_kept">This light zip leaves out %1$s, and the car does not have it either. The full zip has it.</string>
     <string name="reskin_out_text">Nothing of it is left in the car. If its page still shows in the green menu, it goes with the next restart.</string>
     <string name="menu_reskin_out">Uninstall MMI-Reskin</string>
     <string name="reskin_out_question">Remove MMI-Reskin from the car?</string>

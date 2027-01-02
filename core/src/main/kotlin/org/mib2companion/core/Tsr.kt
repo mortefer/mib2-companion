@@ -79,10 +79,9 @@ class Tsr(private val connect: () -> Car, private val map: ClusterMap, private v
                 progress(done++, build.files.size)
                 // Its green menu page names the card's folder.
                 val bytes = if (name.endsWith(".esd")) data.decodeToString().replace("/fs/sda0/TSRCountry", DIR).toByteArray() else data
-                val path = quoted("$NEW/$name")
-                if (car.run("cat > $path && chmod 755 $path && wc -c < $path", bytes).text.trim() != bytes.size.toString()) throw Problem("Could not write $name in the car. $UNCHANGED")
+                if (!car.write("$NEW/$name", bytes, say)) throw Problem("Could not write $name in the car. $UNCHANGED")
             }
-            if (car.run("rm -rf $DIR && mv $NEW $DIR").code != 0) throw Problem("Could not put it in place in the car. $UNCHANGED")
+            if (car.run("mount -uw /mnt/app; rm -rf $DIR && mv $NEW $DIR").code != 0) throw Problem("Could not put it in place in the car. $UNCHANGED")
             progress(done, done)
         } catch (e: Problem) {
             // On a connection of its own: the first may be the thing that failed.

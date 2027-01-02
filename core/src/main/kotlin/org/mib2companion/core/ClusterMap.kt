@@ -170,12 +170,11 @@ class ClusterMap(
             var done = 0
             for ((name, data) in files) {
                 progress(done++, files.size)
-                val path = quoted("$new/$name")
                 // Runnable, as every file on an SD card is in the car: the installer silently
                 // leaves out a map player that is not, and the car's old one stays.
-                if (car.run("cat > $path && chmod 755 $path && wc -c < $path", data).text.trim() != data.size.toString()) throw Problem("Could not write $name in the car. $UNCHANGED")
+                if (!car.write("$new/$name", data, say)) throw Problem("Could not write $name in the car. $UNCHANGED")
             }
-            val swap = "cd $new/ClusterMap && rm -rf logs backups && ln -s /tmp logs && ln -s /tmp backups && [ -d logs ] && " +
+            val swap = "mount -uw /mnt/app; cd $new/ClusterMap && rm -rf logs backups && ln -s /tmp logs && ln -s /tmp backups && [ -d logs ] && " +
                 "rm -rf $PKG && mv $new/ClusterMap $PKG 2>&1" // the empty folder stays: units have no rmdir
             val moved = car.run(swap)
             if (moved.code != 0) {

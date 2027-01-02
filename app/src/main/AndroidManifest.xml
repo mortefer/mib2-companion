@@ -5,6 +5,12 @@
     <!-- Asking Android for the car's Wi-Fi (CarWifi.kt). -->
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
 
+    <!-- A task in the car goes on when the app is left (TaskService.kt). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <!-- Android's list of the Wi-Fi networks nearby (WifiPick.kt); without it the name is typed. -->
     <uses-feature android:name="android.software.companion_device_setup" android:required="false" />
 
@@ -38,6 +44,10 @@
                 <data android:scheme="content" android:mimeType="application/x-zip-compressed" />
             </intent-filter>
         </activity>
+        <service
+            android:name=".TaskService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
         <!-- Gives the app's log to the app the owner picks (MainActivity.shareLog). -->
         <provider
             android:name="androidx.core.content.FileProvider"

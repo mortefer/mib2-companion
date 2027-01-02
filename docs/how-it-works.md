@@ -191,6 +191,19 @@ card nor ClusterMap in the car. The picture is in the unit's `/tmp` until it is 
   at a time, a tap joins it, and only an end with Android's window open counts as
   a no. The network is let go as soon as it is lost, so that coming back starts
   from nothing, as after a restart of the app.
+- Android takes the network, and a Wi-Fi joined this way, from an app that is left.
+  From 0.8.8 a foreground service (`TaskService.kt`, type `connectedDevice`) is there
+  while a task runs (`State.runs`), with a notification that shows its progress; it
+  also keeps the processor awake. `MainModel.follow` starts and ends it with the
+  task, and tells the end in a second notification when the app is not on screen.
+  When Android closes the screen meanwhile, the model stays and the next
+  `MainActivity` takes it over, so that two never work in the car at once.
+  GitHub downloads and the SD card are without it. Worked in the A6 (test build 0.8.7,
+  2027-01-02): left 8 seconds into a copy, which ran on to its end.
+- A file that cannot be written is tried three times, with `/mnt/app` made writable
+  again each time (`Car.write`, from 0.8.8): other software in the car makes it
+  read-only after saving something of its own. An install failed half way through its
+  copy, most likely by that (A6, 2027-01-02); nothing was changed then.
 - **The app's log** (`History.kt`; "Connection history" up to 0.8.2) keeps the last
   events in `files/connection.txt` (100 KB): no Wi-Fi name, password or key. From
   0.8.2 also the app's version, the Wi-Fi networks and what each address answered,

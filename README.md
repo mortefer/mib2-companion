@@ -56,6 +56,12 @@ keeps trying to connect again, as when you come back to the car or its unit
 restarts (better from app 0.8.1, not tried in a car yet). To choose another Wi-Fi:
 ⋮ > **Car's Wi-Fi**. The app's version is at the end of the ⋮ menu.
 
+**You can leave the app while it works** (from app 0.8.8):
+go to another app or lock the phone, and the install goes on. A notification shows
+how far it is, and another one says how it ended. Android 13 and later asks once
+whether the app may show them; without them the install goes on all the same. Stay
+near the car, and do not swipe the app away from the recent apps: that may stop it.
+
 **If something does not work** (from app 0.8.4): tap **Share the app's log** under
 the message, or ⋮ > **The app's log** to share, copy, save or read it. It says what
 each address answered, why SSH failed and what the car said during an install. It

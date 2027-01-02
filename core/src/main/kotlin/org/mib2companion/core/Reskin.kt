@@ -4,11 +4,17 @@ import java.io.OutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-/** An MMI-Reskin zip, read and checked on the phone: the same one that goes on a card. */
-class ReskinBuild private constructor(val version: String, val trains: List<String>, val files: Map<String, ByteArray>, val menu: ByteArray) {
+/**
+ * An MMI-Reskin zip, read and checked on the phone: the same one that goes on a card.
+ * [keep]: what a light zip leaves out because it rarely changes, by its path in
+ * [Reskin.DIR]; that stays as it is in the car.
+ */
+class ReskinBuild private constructor(val version: String, val trains: List<String>, val files: Map<String, ByteArray>, val menu: ByteArray, val keep: List<String>) {
     companion object {
         private const val UNIT = "MmiReskin/unit/"
         private const val LIST = "${UNIT}files.lst"
+        /** At the top of the zip, one path per line. */
+        private const val KEEP = "keep.lst"
 
         fun fits(all: Map<String, ByteArray>) = all.keys.any { it.startsWith("MmiReskin/") }
 
@@ -22,7 +28,10 @@ class ReskinBuild private constructor(val version: String, val trains: List<Stri
             }
             fun text(n: String) = files[n]?.decodeToString()?.trim().orEmpty().ifEmpty { throw Problem("This MMI-Reskin zip is incomplete ($n is missing). Choose a newer one.") }
             for (n in listOf("run.sh", "stop.sh", "result.sh", "uninstall.sh")) text(n)
-            return ReskinBuild(text("version.txt").lines().first(), text("trains.txt").lines().map { it.trim() }.filter { it.isNotEmpty() }, files, need("MmiReskin/GEM/mmi-reskin.esd"))
+            // What the zip does have is new, and comes in the place of the car's.
+            val keep = all[KEEP]?.decodeToString().orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() && it !in files }.distinct()
+            for (k in keep) if (k.any { !it.isLetterOrDigit() && it !in "._-/" } || k.split('/').any { it.isEmpty() || it.startsWith(".") || it.startsWith("-") }) throw Problem("This MMI-Reskin zip is damaged ($KEEP).")
+            return ReskinBuild(text("version.txt").lines().first(), text("trains.txt").lines().map { it.trim() }.filter { it.isNotEmpty() }, files, need("MmiReskin/GEM/mmi-reskin.esd"), keep)
         }
     }
 }
@@ -34,7 +43,8 @@ class ReskinBuild private constructor(val version: String, val trains: List<Stri
  * the green menu is read at the next one.
  */
 class Reskin(private val connect: () -> Car, private val say: (String) -> Unit, private val step: (ClusterMap.Step) -> Unit = {}, private val progress: (Int, Int) -> Unit = { _, _ -> }) {
-    fun install(build: ReskinBuild) = connect().use { car ->
+    /** Returns what [build] counts on the car to have, and is not there. */
+    fun install(build: ReskinBuild): List<String> = connect().use { car ->
         step(ClusterMap.Step.CHECK)
         val train = ClusterMap({ car }, say).info(car).train
         if (build.trains.none { it in train }) throw Problem("This MMI-Reskin is for ${build.trains.joinToString(" and ")} only. This car has $train.")
@@ -42,17 +52,25 @@ class Reskin(private val connect: () -> Car, private val say: (String) -> Unit, 
         if (car.run("[ -f $DIR/stop.sh ]").code == 0) car.run("sh $DIR/stop.sh")
         step(ClusterMap.Step.COPY)
         say("Copying MMI-Reskin ${build.version} to the car...")
+        val missing: List<String>
         try {
             if (car.run("mount -uw /mnt/app; rm -rf $NEW; mkdir $NEW").code != 0) throw Problem("Could not write in the car. $UNCHANGED")
             var done = 0
             for ((name, data) in build.files + (MENU to build.menu)) {
                 progress(done++, build.files.size + 1)
-                val path = quoted("$NEW/$name")
-                if (car.run("cat > $path && chmod 755 $path && wc -c < $path", data).text.trim() != data.size.toString()) throw Problem("Could not write $name in the car. $UNCHANGED")
+                if (!car.write("$NEW/$name", data, say)) throw Problem("Could not write $name in the car. $UNCHANGED")
             }
             // A unit without the green menu's folder does without the page.
-            if (car.run("if [ -d $PAGES ]; then cp $NEW/$MENU $PAGES/$MENU || exit 1; fi; rm -f $NEW/$MENU; rm -rf $DIR && mv $NEW $DIR").code != 0) throw Problem("Could not put it in place in the car. Try again.")
+            val placed = car.run(swap(build.keep))
+            if (placed.code != 0) {
+                say("The car said (${placed.code}): ${placed.text.trim().ifEmpty { "nothing" }}")
+                throw Problem("Could not put it in place in the car. Try again.")
+            }
             progress(done, done)
+            val there = placed.text.lines().map { it.trim() }.filter { it.startsWith(STAYED) }.map { it.removePrefix(STAYED) }
+            there.forEach { say("Kept in the car: $it") }
+            missing = build.keep - there.toSet()
+            missing.forEach { say("Not in this zip, and not in the car: $it") }
         } catch (e: Problem) {
             // On a connection of its own: the first may be the thing that failed.
             try { connect().use { it.run("trap '' 1 13; mount -uw /mnt/app; rm -rf $NEW; sync; mount -ur /mnt/app") } } catch (_: Exception) { say("The car's storage may still be writable until its next restart.") }
@@ -60,6 +78,27 @@ class Reskin(private val connect: () -> Car, private val say: (String) -> Unit, 
         }
         car.run("sync; mount -ur /mnt/app")
         say("In the car: $DIR")
+        missing
+    }
+
+    /**
+     * The new folder in the place of the old one, with [keep] taken over from it. In one
+     * go, which a lost connection does not stop. Meanwhile those wait in [KEPT], as with
+     * its card installer: after a power cut the next installation finds them, either way.
+     */
+    private fun swap(keep: List<String>): String {
+        val page = "if [ -d $PAGES ]; then cp $NEW/$MENU $PAGES/$MENU || exit 1; fi; rm -f $NEW/$MENU"
+        val turn = "rm -rf $DIR && mv $NEW $DIR || exit 1"
+        val job = if (keep.isEmpty()) "$page; $turn; rm -rf $KEPT" else {
+            val names = keep.joinToString(" ") { quoted(it) }
+            val dirs = keep.map { it.substringBeforeLast('/', "") }.distinct().flatMap { d -> listOf(KEPT, NEW).map { quoted(if (d.isEmpty()) it else "$it/$d") } }.joinToString(" ")
+            "$page; mkdir -p $dirs || exit 1; " +
+                // Without version.txt, which its card installer copies last, that one was cut off: the file may be half a one.
+                "if [ -s $DIR/version.txt ]; then for N in $names; do if [ -f \"$DIR/\$N\" ] && [ -s \"$DIR/\$N\" ]; then mv -f \"$DIR/\$N\" \"$KEPT/\$N\" || exit 1; fi; done; fi; " +
+                "$turn; " +
+                "for N in $names; do if [ -f \"$KEPT/\$N\" ]; then mv -f \"$KEPT/\$N\" \"$DIR/\$N\" || exit 1; chmod 755 \"$DIR/\$N\"; echo \"$STAYED\$N\"; fi; done; rm -rf $KEPT"
+        }
+        return "trap '' 1 13 15; mount -uw /mnt/app; ( $job ) 2>&1; R=\$?; sync; mount -ur /mnt/app; exit \$R"
     }
 
     /** Its own script first, which also ends the test; then whatever is left, so that a broken copy goes too. */
@@ -70,8 +109,10 @@ class Reskin(private val connect: () -> Car, private val say: (String) -> Unit, 
         own.forEach(say)
         if (REMOVED !in own) {
             say("Its own script did not take it off; the app does it.")
-            car.run("trap '' 1 13; slay -f mmi3d; mount -uw /mnt/app; rm -rf $DIR $NEW; rm -f $PAGES/$MENU $CONF $CONF.new /tmp/mmi-reskin.*; sync; mount -ur /mnt/app")
+            car.run("trap '' 1 13; slay -f mmi3d; mount -uw /mnt/app; rm -rf $DIR $NEW $KEPT; rm -f $PAGES/$MENU $CONF $CONF.new /tmp/mmi-reskin.*; sync; mount -ur /mnt/app")
         }
+        // An older version's script does not know it.
+        car.run("trap '' 1 13; if [ -e $KEPT ]; then mount -uw /mnt/app; rm -rf $KEPT; sync; mount -ur /mnt/app; fi")
         val left = car.run("for f in $ALL; do if [ -e \"\$f\" ]; then echo \"\$f\"; fi; done").text.trim()
         if (left.isNotEmpty()) throw Problem("Still in the car: ${left.replace('\n', ' ')}. Restart the unit and remove it again.")
         say("Nothing of it is left in the car.")
@@ -144,11 +185,14 @@ class Reskin(private val connect: () -> Car, private val say: (String) -> Unit, 
     companion object {
         const val DIR = "/mnt/app/mmi-reskin"
         private const val NEW = "$DIR.new"
+        /** Only there when an installation was cut off; the card installer uses the same one. */
+        private const val KEPT = "$DIR.kept"
+        private const val STAYED = "kept "
         private const val PAGES = "/mnt/app/eso/hmi/engdefs"
         private const val MENU = "mmi-reskin.esd"
         private const val CONF = "$DIR.conf"
         /** Everything it puts in the car. */
-        const val ALL = "$DIR $NEW $PAGES/$MENU $CONF"
+        const val ALL = "$DIR $NEW $KEPT $PAGES/$MENU $CONF"
         const val DAMAGED = "damaged"
         private const val REMOVED = "MMIRESKIN_REMOVED"
         private const val UNCHANGED = "Nothing was installed; try again."

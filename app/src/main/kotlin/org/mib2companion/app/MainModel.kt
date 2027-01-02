@@ -1,6 +1,7 @@
 package org.mib2companion.app
 
 import android.app.Application
+import android.content.Context
 import android.content.ContentValues
 import android.net.Uri
 import android.os.Handler
@@ -12,6 +13,9 @@ import androidx.annotation.StringRes
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.MutableLiveData
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import org.mib2companion.core.Box
 import org.mib2companion.core.Build
 import org.mib2companion.core.Car
@@ -148,6 +152,42 @@ data class State(
 /** The menu is in the car, or this phone has the same build and can bring it there. */
 val State.canTune get() = car != null && (car.menu || car.installed && car.version != null && car.version == build)
 
+/** A task is at work in the car. */
+val State.runs get() = busy && screen == Screen.RUN
+
+/** The file under way, and how many there are. */
+val State.files get() = progress?.takeIf { busy && it.first < it.second }
+
+/** What the task does now, or how it ended. */
+val State.runTitle: Int @StringRes get() = when {
+    failed -> R.string.failed
+    !busy -> task.done
+    else -> when (step) {
+        null -> task.first
+        ClusterMap.Step.CHECK -> R.string.step_check
+        ClusterMap.Step.COPY -> R.string.step_copy
+        ClusterMap.Step.RUN -> when (task) {
+            Task.UNINSTALL, Task.RESKIN_OUT, Task.TSR_OUT -> R.string.step_uninstall
+            Task.TEST, Task.TEST_SMOOTH -> R.string.step_test
+            else -> R.string.step_install
+        }
+        ClusterMap.Step.COLLECT -> R.string.step_collect
+        ClusterMap.Step.FETCH -> R.string.step_fetch
+    }
+}
+
+/** The line below [runTitle]. */
+fun State.runText(c: Context): String? {
+    val p = files
+    return when {
+        failed -> note
+        !busy -> saved ?: note ?: task.doneText.takeIf { it != 0 }?.let(c::getString)
+        p != null -> c.getString(R.string.file_of, p.first + 1, p.second)
+        task.test -> c.getString(if (stopping) R.string.test_stopping else R.string.test_text)
+        else -> c.getString(R.string.keep_on)
+    }
+}
+
 /** Does the work on one thread, and keeps it going when the screen turns. */
 class MainModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("app", 0)
@@ -243,8 +283,35 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     private fun str(@StringRes id: Int) = getApplication<Application>().getString(id)
 
     private fun set(change: State.() -> State) {
-        if (Looper.myLooper() == Looper.getMainLooper()) { now = now.change(); state.value = now } else main.post { set(change) }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            val before = now
+            now = now.change()
+            state.value = now
+            follow(before, now)
+        } else main.post { set(change) }
     }
+
+    private var toldAt = 0L
+
+    /** Keeps a task alive while the app is left, and its notification true. */
+    private fun follow(before: State, s: State) {
+        val app = getApplication<Application>()
+        when {
+            s.runs && !before.runs -> TaskService.start(app, s, tasks::add)
+            before.runs && !s.runs -> TaskService.end(app, s, tell = !watching)
+            s.runs -> {
+                val news = s.runTitle != before.runTitle || s.stopping != before.stopping || (s.files == null) != (before.files == null)
+                // Android drops notifications that come too fast.
+                if (news || s.files != before.files && System.nanoTime() - toldAt > NOTE_NS) tellAgain()
+            }
+        }
+    }
+
+    /** Also when the owner has just allowed notifications. */
+    fun tellAgain() { if (now.runs) { toldAt = System.nanoTime(); TaskService.update(getApplication(), now) } }
+
+    /** True once: whether notifications are allowed is asked a single time. */
+    fun askNotes(): Boolean = !prefs.getBoolean("askedNotes", false).also { if (!it) prefs.edit().putBoolean("askedNotes", true).apply() }
 
     private fun say(line: String) { tasks.add(line); set { copy(output = (output + line + "\n").takeLast(60_000)) } }
 
@@ -371,13 +438,17 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     fun watch(on: Boolean) {
         if (watching != on) history.add(if (on) "The app is on screen." else "The app is covered or left.")
         watching = on
+        if (on) TaskService.seen(getApplication())
         carWifi.covered(!on)
         main.removeCallbacks(again)
         if (on) main.postDelayed(again, 1_000)
     }
 
     /** The app is left, not only covered by a window: what Android says now is not the owner's no. */
-    fun left() = carWifi.covered(false)
+    fun left() {
+        carWifi.covered(false)
+        if (now.runs) tasks.add("The app is left; the task goes on.")
+    }
 
     /**
      * One quiet look; the screen changes only with the answer. A car that does
@@ -481,8 +552,11 @@ class MainModel(app: Application) : AndroidViewModel(app) {
     /** Before the Wi-Fi settings: there the owner chooses, as always. */
     fun leaveCar() { carWifi.release(); set { copy(returning = false) } }
 
-    /** On the worker, which still needs the Wi-Fi to put a tile back; a join ends here. */
-    override fun onCleared() { watch(false); if (now.joining) carWifi.release(); worker.execute { follow { it.cancel() }; endPlacing(null); leaveCar() } }
+    /**
+     * On the worker, which still needs the Wi-Fi to put a tile back; a join ends here.
+     * With a task under way all of it stays, for the next [MainActivity] to take over.
+     */
+    override fun onCleared() { watch(false); if (now.runs) { left = this; return }; if (now.joining) carWifi.release(); worker.execute { follow { it.cancel() }; endPlacing(null); leaveCar() } }
 
     /** Set when the owner goes to the Wi-Fi settings from here: look for the car on the way back. */
     var lookOnReturn = false
@@ -516,7 +590,8 @@ class MainModel(app: Application) : AndroidViewModel(app) {
 
     fun reskinIn() = run(Task.RESKIN_IN) {
         if (!keptReskin.exists()) throw Problem(str(R.string.home_no_build))
-        reskin().install(ReskinBuild.from(keptReskin.inputStream().use(Build::unzip)))
+        val missing = reskin().install(ReskinBuild.from(keptReskin.inputStream().use(Build::unzip)))
+        if (missing.isNotEmpty()) set { copy(note = getApplication<Application>().getString(R.string.reskin_not_kept, missing.joinToString()) + "\n\n" + str(Task.RESKIN_IN.doneText)) }
         refreshQuietly()
     }
 
@@ -831,7 +906,25 @@ class MainModel(app: Application) : AndroidViewModel(app) {
         throw Said(R.string.command_copied)
     }
 
-    private companion object { const val GLANCE_MS = 5_000L; const val SILENT = 6; const val BACK_MS = 20_000L; const val DOWN_MS = 20_000L; const val RESTART_MS = 240_000L; const val NOTE_LINES = 8; const val STILL_MS = 5_000L; const val OWN_MS = 700L; const val NEAR = 4 }
+    companion object {
+        /** Its screen was closed during a task. */
+        @android.annotation.SuppressLint("StaticFieldLeak") // it holds the application only
+        private var left: MainModel? = null
+
+        /** A new one, or the one that still works or has just ended, so that there are never two at the car. */
+        val factory = viewModelFactory { initializer { left?.also { left = null } ?: MainModel(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY]!!) } }
+
+        private const val NOTE_NS = 500_000_000L
+        private const val GLANCE_MS = 5_000L
+        private const val SILENT = 6
+        private const val BACK_MS = 20_000L
+        private const val DOWN_MS = 20_000L
+        private const val RESTART_MS = 240_000L
+        private const val NOTE_LINES = 8
+        private const val STILL_MS = 5_000L
+        private const val OWN_MS = 700L
+        private const val NEAR = 4
+    }
 
     /** Ends a job with a note for the screen, good or bad. */
     private fun Said(@StringRes id: Int) = Problem(str(id))
